@@ -1,0 +1,15 @@
+{
+  "fusion_method": "logistic",
+  "calibration_method": "temperature",
+  "alpha": 0.35419465421534374,
+  "w_vlm": 0.35419465421534374,
+  "w_siglip": 0.6458053457846562,
+  "bias": -1.0912802938848225,
+  "temperature": 1.1170403469492354,
+  "platt_a": 1.0,
+  "platt_b": 0.0,
+  "decision_threshold": 0.4357359006177784,
+  "val_nll_before": 0.5733310873734486,
+  "val_nll_after": 0.5722723752510513,
+  "val_best_f_score": 0.7500000000000001
+}

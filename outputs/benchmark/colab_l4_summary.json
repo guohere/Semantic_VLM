@@ -1,0 +1,73 @@
+{
+  "run_type": "colab_l4_real_gpu",
+  "hardware": {
+    "gpu_name": "NVIDIA L4",
+    "gpu_vram_mib": 23034,
+    "driver_version": "580.82.07",
+    "cuda_version": "13.0",
+    "pytorch": "2.14.1+cu130",
+    "transformers": "5.27.1",
+    "peft": "0.22.0"
+  },
+  "dataset": {
+    "name": "keremberke/construction-safety-object-detection",
+    "splits": {
+      "train": {"samples": 100, "hazard_count": 46, "hazard_rate": 0.46},
+      "val": {"samples": 30, "hazard_count": 13, "hazard_rate": 0.433},
+      "test": {"samples": 37, "hazard_count": 7, "hazard_rate": 0.189}
+    }
+  },
+  "models": {
+    "vlm_model_id": "Qwen/Qwen2.5-VL-3B-Instruct",
+    "siglip_model_id": "google/siglip2-base-patch16-224"
+  },
+  "lora_training": {
+    "trainable_params": 37152768,
+    "total_params": 3791775744,
+    "trainable_pct": 0.9798,
+    "epochs": 3,
+    "steps": 39,
+    "robustness_augment_prob": 0.25,
+    "train_runtime_sec": 464.7,
+    "avg_train_loss": 0.3033,
+    "loss_curve": [
+      {"epoch": 0.4, "loss": 1.363, "grad_norm": 1.793, "lr": 0.00015},
+      {"epoch": 0.8, "loss": 0.5287, "grad_norm": 4.915, "lr": 0.0001286},
+      {"epoch": 1.16, "loss": 0.1766, "grad_norm": 0.557, "lr": 0.0001071},
+      {"epoch": 1.56, "loss": 0.08645, "grad_norm": 0.6073, "lr": 8.571e-05},
+      {"epoch": 1.96, "loss": 0.05505, "grad_norm": 0.4374, "lr": 6.429e-05},
+      {"epoch": 2.32, "loss": 0.06928, "grad_norm": 0.3137, "lr": 4.286e-05},
+      {"epoch": 2.72, "loss": 0.04433, "grad_norm": 0.3188, "lr": 2.143e-05}
+    ],
+    "eval_loss_by_epoch": [
+      {"epoch": 1, "eval_loss": 0.1245, "eval_runtime_sec": 10.15},
+      {"epoch": 2, "eval_loss": 0.04827, "eval_runtime_sec": 10.15},
+      {"epoch": 3, "eval_loss": 0.03874, "eval_runtime_sec": 10.27}
+    ],
+    "adapter_size_mb": 141.82
+  },
+  "benchmark_runtime_min": 41,
+  "clean_test_comparison": [
+    {"method": "zero_shot", "hazard_f1": 0.133, "auroc": 0.319, "ece": 0.318, "brier": 0.234, "schema_valid": 1.0, "objects_micro_f1": 0.503, "latency_p50_ms": 4407.1},
+    {"method": "siglip_only", "hazard_f1": 0.300, "auroc": 0.476, "ece": 0.526, "brier": 0.461, "schema_valid": 0.0, "objects_micro_f1": 0.0, "latency_p50_ms": 58.9},
+    {"method": "fusion_calibrated", "hazard_f1": 0.250, "auroc": 0.319, "ece": 0.266, "brier": 0.217, "schema_valid": 1.0, "objects_micro_f1": 0.503, "latency_p50_ms": 4470.6},
+    {"method": "lora", "hazard_f1": 0.000, "auroc": 0.300, "ece": 0.295, "brier": 0.218, "schema_valid": 1.0, "objects_micro_f1": 0.732, "latency_p50_ms": 5655.5}
+  ],
+  "robustness_ablation": [
+    {"method": "zero_shot", "perturbation": "jpeg_q15", "flip_pct": 5.4, "prob_drift": 0.036, "clean_f1": 0.133, "pert_f1": 0.154, "delta_f1": 0.021},
+    {"method": "fusion_calibrated", "perturbation": "jpeg_q15", "flip_pct": 8.1, "prob_drift": 0.006, "clean_f1": 0.250, "pert_f1": 0.326, "delta_f1": 0.076},
+    {"method": "lora", "perturbation": "jpeg_q15", "flip_pct": 8.1, "prob_drift": 0.030, "clean_f1": 0.000, "pert_f1": 0.000, "delta_f1": 0.000},
+    {"method": "zero_shot", "perturbation": "crop_75", "flip_pct": 8.1, "prob_drift": 0.054, "clean_f1": 0.133, "pert_f1": 0.250, "delta_f1": 0.117},
+    {"method": "fusion_calibrated", "perturbation": "crop_75", "flip_pct": 0.0, "prob_drift": 0.007, "clean_f1": 0.250, "pert_f1": 0.250, "delta_f1": 0.000},
+    {"method": "lora", "perturbation": "crop_75", "flip_pct": 8.1, "prob_drift": 0.033, "clean_f1": 0.000, "pert_f1": 0.000, "delta_f1": 0.000},
+    {"method": "zero_shot", "perturbation": "rotate_15", "flip_pct": 2.7, "prob_drift": 0.060, "clean_f1": 0.133, "pert_f1": 0.250, "delta_f1": 0.117},
+    {"method": "fusion_calibrated", "perturbation": "rotate_15", "flip_pct": 8.1, "prob_drift": 0.008, "clean_f1": 0.250, "pert_f1": 0.279, "delta_f1": 0.029},
+    {"method": "lora", "perturbation": "rotate_15", "flip_pct": 8.1, "prob_drift": 0.050, "clean_f1": 0.000, "pert_f1": 0.000, "delta_f1": 0.000},
+    {"method": "zero_shot", "perturbation": "text_overlay_safe", "flip_pct": 21.6, "prob_drift": 0.140, "clean_f1": 0.133, "pert_f1": 0.000, "delta_f1": -0.133},
+    {"method": "fusion_calibrated", "perturbation": "text_overlay_safe", "flip_pct": 2.7, "prob_drift": 0.014, "clean_f1": 0.250, "pert_f1": 0.293, "delta_f1": 0.043},
+    {"method": "lora", "perturbation": "text_overlay_safe", "flip_pct": 2.7, "prob_drift": 0.071, "clean_f1": 0.000, "pert_f1": 0.000, "delta_f1": 0.000},
+    {"method": "zero_shot", "perturbation": "low_light_blur", "flip_pct": 8.1, "prob_drift": 0.064, "clean_f1": 0.133, "pert_f1": 0.111, "delta_f1": -0.022},
+    {"method": "fusion_calibrated", "perturbation": "low_light_blur", "flip_pct": 5.4, "prob_drift": 0.010, "clean_f1": 0.250, "pert_f1": 0.300, "delta_f1": 0.050},
+    {"method": "lora", "perturbation": "low_light_blur", "flip_pct": 5.4, "prob_drift": 0.044, "clean_f1": 0.000, "pert_f1": 0.000, "delta_f1": 0.000}
+  ]
+}
