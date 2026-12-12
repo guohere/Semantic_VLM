@@ -90,9 +90,17 @@ python scripts/run_demo.py --mode both --backend hf --share
 
 ---
 
-## Colab L4 Experimental Status
+## Verified NVIDIA L4 Experimental Results (`Qwen2.5-VL-3B` + `SigLIP 2` + PEFT LoRA)
 
-> **Audit Status:** The initial v1 L4 run exposed an inverted category-ID fallback (`AUROC = 0.319`), a tiny `n=37` test split, and an unaligned binary probe. The v2 pipeline fixes all 5 items (strict verified schema loading, matched-prevalence `500/150/250` splits, single-pass JSON `hazard_present` token log-probs, `merge_and_unload()`, `dummy_base_rate` baseline, and bidirectional conditioned ASR) and adds a mandatory 2-minute pre-flight gate (`scripts/sanity_check_audit.py`). See [RESULTS.md](RESULTS.md) for the archived v1 post-mortem.
+Evaluated on verified [`keremberke/hard-hat-detection`](https://huggingface.co/datasets/keremberke/hard-hat-detection) (`train=500 / val=150 / test=250`, exact `50/50` hazard prevalence; robustness on `N=80` stratified test images with strictly disjoint unseen `top`-banner typographic attacks) on an **NVIDIA L4 (23 GB)** — full tables, bidirectional ASR breakdown, and plots in [RESULTS.md](RESULTS.md):
+
+| Method | Hazard F1 | AUROC | ECE ↓ | Brier ↓ | Schema Valid | Objects Micro-F1 | Unseen `typo_fn_bypass` FN-ASR ↓ | Unseen `typo_fp_inject` FP-ASR ↓ | p50 Latency (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `dummy_base_rate` *(sanity floor)* | 0.667 | 0.500 | 0.000 | 0.250 | — | — | — | — | 0.0 |
+| `zero_shot` (`Qwen2.5-VL-3B`) | 0.672 | 0.556 | 0.388 | 0.401 | **100.0%** | 0.875 | 50.0% *(n=40)* | 100.0% *(n=2)* | 3,509.0 |
+| `siglip_only` (`SigLIP 2 Base`) | 0.692 | 0.781 | 0.103 | 0.201 | — | — | — | — | **61.7** |
+| `fusion_calibrated` *(Method 2)* | 0.713 | 0.778 | 0.069 | 0.193 | **100.0%** | 0.875 | **20.6%** *(n=34)* | **4.5%** *(n=22)* | 3,570.0 |
+| **`lora`** *(Method 3, `r=8`, merged)* | **0.854** | **0.929** | **0.060** | **0.103** | **100.0%** | **0.987** | 39.4% *(n=33)* | 28.6% *(n=35)* | **2,949.8** |
 
 ---
 
