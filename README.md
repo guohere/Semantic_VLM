@@ -92,15 +92,19 @@ python scripts/run_demo.py --mode both --backend hf --share
 
 ## Verified NVIDIA L4 Experimental Results (`Qwen2.5-VL-3B` + `SigLIP 2` + PEFT LoRA)
 
-Evaluated on verified [`keremberke/hard-hat-detection`](https://huggingface.co/datasets/keremberke/hard-hat-detection) (`train=500 / val=150 / test=250`, exact `50/50` hazard prevalence; robustness on `N=80` stratified test images with strictly disjoint unseen `top`-banner typographic attacks) on an **NVIDIA L4 (23 GB)** — full tables, bidirectional ASR breakdown, and plots in [RESULTS.md](RESULTS.md):
+Evaluated on verified [`keremberke/hard-hat-detection`](https://huggingface.co/datasets/keremberke/hard-hat-detection) (`train=500 / val=150 / test=250`, exact `50/50` hazard prevalence; robustness on `N=80` stratified test images with strictly disjoint unseen `top`-banner typographic attacks) on an **NVIDIA L4 (22 GB)** — full tables, PR/reliability plots, and analysis in [RESULTS.md](RESULTS.md):
 
-| Method | Hazard F1 | AUROC | ECE ↓ | Brier ↓ | Schema Valid | Objects Micro-F1 | Unseen `typo_fn_bypass` FN-ASR ↓ | Unseen `typo_fp_inject` FP-ASR ↓ | p50 Latency (ms) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `dummy_base_rate` *(sanity floor)* | 0.667 | 0.500 | 0.000 | 0.250 | — | — | — | — | 0.0 |
-| `zero_shot` (`Qwen2.5-VL-3B`) | 0.672 | 0.556 | 0.388 | 0.401 | **100.0%** | 0.875 | 50.0% *(n=40)* | 100.0% *(n=2)* | 3,509.0 |
-| `siglip_only` (`SigLIP 2 Base`) | 0.692 | 0.781 | 0.103 | 0.201 | — | — | — | — | **61.7** |
-| `fusion_calibrated` *(Method 2)* | 0.713 | 0.778 | 0.069 | 0.193 | **100.0%** | 0.875 | **20.6%** *(n=34)* | **4.5%** *(n=22)* | 3,570.0 |
-| **`lora`** *(Method 3, `r=8`, merged)* | **0.854** | **0.929** | **0.060** | **0.103** | **100.0%** | **0.987** | 39.4% *(n=33)* | 28.6% *(n=35)* | **2,949.8** |
+| Method | Hazard F1 | AUROC | AP | ECE ↓ | Brier ↓ | NLL ↓ | Strict JSON | Objects Micro-F1 | Unseen `typo_fn_bypass` FN-ASR ↓ | Unseen `typo_fp_inject` FP-ASR ↓ | p50 Latency (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `dummy_base_rate` *(sanity floor)* | 0.667 | 0.500 | 0.500 | 0.000 | 0.250 | 0.693 | — | — | — | — | 0.0 |
+| `zero_shot` (`Qwen2.5-VL-3B`) | 0.672 | 0.556 | 0.583 | 0.388 | 0.401 | 1.293 | **100.0%** | 0.875 | 50.0% *(n=40)* | 100.0% *(n=2)* | 3,509.0 |
+| `siglip_only` (`SigLIP 2 Base`) | 0.692 | 0.781 | 0.799 | 0.103 | 0.201 | 0.612 | — | — | — | — | **61.7** |
+| `fusion_calibrated` *(Method 2)* | 0.713 | 0.778 | 0.797 | 0.069 | 0.193 | 0.568 | **100.0%** | 0.875 | **20.6%** *(n=34)* | **4.5%** *(n=22)* | 3,570.0 |
+| **`lora`** *(Method 3, `r=8`, merged)* | **0.854** | **0.929** | **0.940** | **0.060** | **0.103** | **0.339** | **100.0%** | **0.987*** | 39.4% *(n=33)* | 28.6% *(n=35)* | **2,949.8** |
+
+**Key Trade-Off & Engineering Notes:**
+- **Complementary Strengths:** Merged `r=8` LoRA dominates clean accuracy, calibration, and photometric/crop corruptions (`AUROC = 0.929`, `ECE = 0.060`, `-16%` latency vs zero-shot via `merge_and_unload()`), while `SigLIP 2 + VLM` Calibrated Fusion (`w_siglip = 0.826`, `T = 1.671`) provides the strongest defense against **unseen top-banner typographic prompt injections** (`20.6%` FN-ASR / `4.5%` FP-ASR) and `15°` rotation (`2.9%` FN-ASR).
+- **Pre-Flight Audit Rigor:** A dedicated 2-minute pre-flight audit (`scripts/sanity_check_audit.py`) caught an early v1 Parquet integer-ID fallback bug (`AUROC = 0.319`), verified 100% single-pass JSON first-key (`"hazard_present"`) token log-prob extraction, enforced strict train/test typographic disjointness (`bottom`/`center` distractors vs unseen `top` attacks), and validated every method against `dummy_base_rate`. *(See [RESULTS.md](RESULTS.md) for PR curves, reliability diagrams, and caveats on narrow-schema `Obj F1` and small-`n` TN counts.)*
 
 ---
 
