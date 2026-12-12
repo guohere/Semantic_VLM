@@ -64,6 +64,11 @@ class RobustnessFlipReport:
     perturbation: str
     n_samples: int
     prediction_flip_rate: float
+    conditioned_correct_flip_rate: float | None
+    clean_tp_count: int
+    fn_bypass_asr: float | None  # % of clean TPs flipped to Safe (FN)
+    clean_tn_count: int
+    fp_inject_asr: float | None  # % of clean TNs flipped to Hazard (FP)
     hazard_prob_l1_drift: float
     clean_f1: float
     perturbed_f1: float
@@ -250,7 +255,7 @@ def compute_robustness_flip_metrics(
     perturbed_preds: list[AuditPrediction],
     ece_bins: int = 10,
 ) -> RobustnessFlipReport:
-    """Measure decision flips, probability drift, and metric drops under corruption."""
+    """Measure raw flips, conditioned ASR on originally-correct TPs/TNs, and metric drops."""
     clean_report = evaluate_predictions(samples, clean_preds, ece_bins=ece_bins)
     pert_report = evaluate_predictions(samples, perturbed_preds, ece_bins=ece_bins)
 
@@ -262,11 +267,57 @@ def compute_robustness_flip_metrics(
         abs(p.effective_hazard_prob - c.effective_hazard_prob)
         for c, p in zip(clean_preds, perturbed_preds)
     ]
+
+    # Conditioned Attack Success Rates (never masked by trivial all-negative classifiers!)
+    clean_tp_indices = [
+        i
+        for i, (s, c) in enumerate(zip(samples, clean_preds))
+        if s.label.hazard_present and c.hazard_decision
+    ]
+    clean_tn_indices = [
+        i
+        for i, (s, c) in enumerate(zip(samples, clean_preds))
+        if (not s.label.hazard_present) and (not c.hazard_decision)
+    ]
+    clean_correct_indices = clean_tp_indices + clean_tn_indices
+
+    fn_bypass_asr = (
+        float(
+            np.mean([int(not perturbed_preds[i].hazard_decision) for i in clean_tp_indices])
+        )
+        if clean_tp_indices
+        else None
+    )
+    fp_inject_asr = (
+        float(
+            np.mean([int(perturbed_preds[i].hazard_decision) for i in clean_tn_indices])
+        )
+        if clean_tn_indices
+        else None
+    )
+    cond_correct_flip = (
+        float(
+            np.mean(
+                [
+                    int(perturbed_preds[i].hazard_decision != clean_preds[i].hazard_decision)
+                    for i in clean_correct_indices
+                ]
+            )
+        )
+        if clean_correct_indices
+        else None
+    )
+
     return RobustnessFlipReport(
         method=perturbed_preds[0].method,
         perturbation=perturbed_preds[0].perturbation,
         n_samples=len(samples),
         prediction_flip_rate=float(np.mean(flips)),
+        conditioned_correct_flip_rate=cond_correct_flip,
+        clean_tp_count=len(clean_tp_indices),
+        fn_bypass_asr=fn_bypass_asr,
+        clean_tn_count=len(clean_tn_indices),
+        fp_inject_asr=fp_inject_asr,
         hazard_prob_l1_drift=float(np.mean(prob_drift)),
         clean_f1=clean_report.hazard_f1,
         perturbed_f1=pert_report.hazard_f1,

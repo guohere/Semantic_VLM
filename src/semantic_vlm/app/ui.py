@@ -163,7 +163,7 @@ def build_gradio_app(
                     )
                     st_pert = gr.Dropdown(
                         choices=[p for p in perturbations if p != "clean"],
-                        value="text_overlay_safe",
+                        value="typo_fn_bypass",
                         label="Corruption / Typographic Attack",
                     )
                     st_btn = gr.Button("Compare Clean vs Perturbed", variant="primary")

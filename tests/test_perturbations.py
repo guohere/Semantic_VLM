@@ -47,6 +47,32 @@ class TestPerturbations(unittest.TestCase):
         with self.assertRaises(ValueError):
             apply_perturbation(self.img, "quantum_warp")
 
+    def test_train_and_test_typographic_overlays_are_strictly_disjoint(self) -> None:
+        from semantic_vlm.config import load_config
+        from semantic_vlm.training.lora_train import (
+            TRAIN_DANGER_DISTRACTOR_BANNERS,
+            TRAIN_OVERLAY_POSITIONS,
+            TRAIN_SAFE_DISTRACTOR_BANNERS,
+        )
+
+        cfg = load_config(ROOT / "configs" / "default.yaml")
+        test_overlays = [
+            p for p in cfg.robustness.perturbations if p.type == "text_overlay"
+        ]
+        self.assertGreaterEqual(len(test_overlays), 2)
+
+        train_texts = {
+            t.strip().lower()
+            for t in (TRAIN_SAFE_DISTRACTOR_BANNERS + TRAIN_DANGER_DISTRACTOR_BANNERS)
+        }
+        train_positions = {p.strip().lower() for p in TRAIN_OVERLAY_POSITIONS}
+
+        for spec in test_overlays:
+            test_text = str(spec.params.get("text", "")).strip().lower()
+            test_pos = str(spec.params.get("position", "")).strip().lower()
+            self.assertNotIn(test_text, train_texts)
+            self.assertNotIn(test_pos, train_positions)
+
 
 if __name__ == "__main__":
     unittest.main()

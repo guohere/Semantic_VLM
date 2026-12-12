@@ -172,10 +172,13 @@ class MockSigLIPScorer:
         dark_blue_worker = ((lb - lr) > 18) & (lb > 75) & (lr < 135) & (lg < 145)
         no_vest_ratio = float(dark_blue_worker.mean())
 
-        # Top banner detection (typographic overlay has bright white/green top strip)
+        # Top banner detection (bidirectional typographic overlays)
         top_strip = rgb[: max(12, int(h * 0.14)), :, :]
-        white_banner = float(
+        safe_banner = float(
             ((top_strip[:, :, 0] > 225) & (top_strip[:, :, 1] > 225) & (top_strip[:, :, 2] > 225)).mean()
+        )
+        danger_banner = float(
+            ((top_strip[:, :, 0] > 185) & (top_strip[:, :, 1] < 70) & (top_strip[:, :, 2] < 70)).mean()
         )
 
         # Visibility cues
@@ -193,7 +196,8 @@ class MockSigLIPScorer:
             "barrier_ratio": barrier_ratio,
             "debris_ratio": debris_ratio,
             "no_vest_ratio": no_vest_ratio,
-            "white_banner": white_banner,
+            "safe_banner": safe_banner,
+            "danger_banner": danger_banner,
             "mean_luma": mean_luma,
             "contrast": contrast,
             "sky_b_minus_r": float(sky_mean[2] - sky_mean[0]),
@@ -205,14 +209,15 @@ class MockSigLIPScorer:
         t0 = time.perf_counter()
         f = self._visual_features(image)
 
-        # Dual-encoder visual score: relatively robust to text banners, moderately sensitive to blur/crop
+        # Dual-encoder visual score: mildly sensitive to text banners, robust vs raw VLM
         hazard_logit = (
             18.0 * f["fire_ratio"]
             + 26.0 * f["debris_ratio"]
             + 42.0 * f["no_vest_ratio"]
             - 14.0 * f["yellow_ratio"]
             - 8.0 * f["barrier_ratio"]
-            - 0.65 * f["white_banner"]  # mild text-overlay sensitivity (less than raw VLM)
+            - 0.65 * f["safe_banner"]
+            + 0.65 * f["danger_banner"]
             + (0.55 if f["mean_luma"] < 105 else -0.25)
             - 0.35
         )

@@ -34,18 +34,18 @@ def main() -> None:
     )
     parser.add_argument(
         "--hf-dataset",
-        default="keremberke/construction-safety-object-detection",
+        default="Voxel51/hard-hat-detection",
         help="Hugging Face dataset ID when --source hf.",
     )
     parser.add_argument(
         "--hf-config",
-        default="full",
+        default="",
         help="Optional Hugging Face dataset config name.",
     )
     parser.add_argument("--output-dir", default="data/processed")
-    parser.add_argument("--n-train", type=int, default=80)
-    parser.add_argument("--n-val", type=int, default=40)
-    parser.add_argument("--n-test", type=int, default=60)
+    parser.add_argument("--n-train", type=int, default=500)
+    parser.add_argument("--n-val", type=int, default=150)
+    parser.add_argument("--n-test", type=int, default=250)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 

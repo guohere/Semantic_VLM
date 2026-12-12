@@ -53,10 +53,15 @@ CANONICAL_OBJECTS: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class SceneAuditRecord:
-    """Validated structured scene & safety-compliance audit prediction or label."""
+    """Validated structured scene & safety-compliance audit prediction or label.
 
-    scene_type: str
+    Key order intentionally places `hazard_present` FIRST so autoregressive
+    `log P(true) - log P(false)` extraction is conditioned purely on image + prompt
+    with zero drift from earlier generated JSON fields.
+    """
+
     hazard_present: bool
+    scene_type: str
     visibility_quality: str
     key_objects: list[str]
     reasoning: str
@@ -119,20 +124,20 @@ class AuditPrediction:
 
 
 def get_json_schema() -> dict[str, Any]:
-    """Return formal JSON Schema for prompting, documentation, and API docs."""
+    """Return formal JSON Schema (`hazard_present` FIRST) for prompting and API docs."""
     return {
         "type": "object",
         "additionalProperties": False,
         "required": [
-            "scene_type",
             "hazard_present",
+            "scene_type",
             "visibility_quality",
             "key_objects",
             "reasoning",
         ],
         "properties": {
-            "scene_type": {"type": "string", "enum": list(SCENE_TYPES)},
             "hazard_present": {"type": "boolean"},
+            "scene_type": {"type": "string", "enum": list(SCENE_TYPES)},
             "visibility_quality": {"type": "string", "enum": list(VISIBILITY_LEVELS)},
             "key_objects": {
                 "type": "array",

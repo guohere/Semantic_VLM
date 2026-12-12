@@ -42,13 +42,16 @@ class TestEndToEndPipeline(unittest.TestCase):
             cfg_path.write_text(yaml.safe_dump(cfg_data), encoding="utf-8")
 
             report = run_benchmark(config_path=cfg_path, backend="mock")
-            self.assertEqual(len(report["clean_reports"]), 4)
+            # dummy_base_rate + zero_shot + siglip_only + fusion_calibrated + lora = 5
+            self.assertEqual(len(report["clean_reports"]), 5)
+            methods = [r["method"] for r in report["clean_reports"]]
+            self.assertIn("dummy_base_rate", methods)
             self.assertGreater(len(report["robustness_reports"]), 0)
             for plot_path in report["plots"].values():
                 if plot_path:
                     self.assertTrue(Path(plot_path).exists())
 
-            # Test shared inference service across all 3 methods + stress test
+            # Test shared inference service across all 3 methods + bidirectional stress test
             svc = AuditInferenceService(
                 backend="mock",
                 config_path=cfg_path,
@@ -62,11 +65,12 @@ class TestEndToEndPipeline(unittest.TestCase):
                 self.assertGreaterEqual(pred.effective_hazard_prob, 0.0)
                 self.assertLessEqual(pred.effective_hazard_prob, 1.0)
 
-            outcome, pert_img = svc.stress_test(
-                img, method="zero_shot", perturbation="text_overlay_safe"
-            )
-            self.assertEqual(pert_img.size, img.size)
-            self.assertEqual(outcome.perturbation, "text_overlay_safe")
+            for attack in ("typo_fn_bypass", "typo_fp_inject"):
+                outcome, pert_img = svc.stress_test(
+                    img, method="zero_shot", perturbation=attack
+                )
+                self.assertEqual(pert_img.size, img.size)
+                self.assertEqual(outcome.perturbation, attack)
 
             # Optional FastAPI test when fastapi + httpx are installed
             if importlib.util.find_spec("fastapi") and importlib.util.find_spec("httpx"):

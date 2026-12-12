@@ -1,6 +1,9 @@
 # Experiment Results — Semantic Image Analysis & Structured Auditing with VLMs
 
-> **Hardware:** NVIDIA L4 GPU (`23,034 MiB VRAM`, Driver `580.82.07`, CUDA `13.0`) on Google Colab Pro  
+> [!WARNING]
+> **v1 Run Invalidated by Pre-Flight Audit (Do Not Publish Yet):** The v1 Colab L4 run below suffered from an inverted class-ID fallback in `keremberke/construction-safety-object-detection` (mapping `id=4` `hardhat` → `NO-Safety Vest` and `id=6/8` violations → safe objects), causing `AUROC = 0.30–0.32`, plus a tiny `n=37` skewed test split and an unaligned Yes/No probe. All 5 root causes are now fixed in the v2 codebase; run `scripts/sanity_check_audit.py` on Colab L4 before regenerating final numbers.
+
+> **Hardware (v1 archived run):** NVIDIA L4 GPU (`23,034 MiB VRAM`, Driver `580.82.07`, CUDA `13.0`) on Google Colab Pro  
 > **Software Stack:** `PyTorch 2.14.1+cu130` · `Transformers 5.27.1` · `PEFT 0.22.0`  
 > **Models:** `Qwen/Qwen2.5-VL-3B-Instruct` (3.79B params) + `google/siglip2-base-patch16-224`  
 > **Dataset:** [`keremberke/construction-safety-object-detection`](https://huggingface.co/datasets/keremberke/construction-safety-object-detection)  

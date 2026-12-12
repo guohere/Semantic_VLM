@@ -90,18 +90,9 @@ python scripts/run_demo.py --mode both --backend hf --share
 
 ---
 
-## Colab L4 Experimental Highlights (`Qwen2.5-VL-3B` + `SigLIP 2` + PEFT LoRA)
+## Colab L4 Experimental Status
 
-Evaluated on real construction-site safety imagery ([`keremberke/construction-safety-object-detection`](https://huggingface.co/datasets/keremberke/construction-safety-object-detection), `train=100 / val=30 / test=37`) on an **NVIDIA L4 (23 GB VRAM)** — full tables, LoRA training curves, and failure-mode analysis in [RESULTS.md](RESULTS.md):
-
-| Method | Hazard F1 | ECE ↓ | Brier ↓ | Schema Valid | Objects Micro-F1 | Typographic Attack Flip Rate ↓ | p50 Latency (ms) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `zero_shot` (`Qwen2.5-VL-3B`) | 0.133 | 0.318 | 0.234 | **100.0%** | 0.503 | 21.6% *(F1 → 0.000)* | 4,407.1 |
-| `siglip_only` (`SigLIP 2 Base`) | **0.300** | 0.526 | 0.461 | — | — | — | **58.9** |
-| `fusion_calibrated` (Method 2) | 0.250 | **0.266** | **0.217** | **100.0%** | 0.503 | **2.7%** *(8× fewer flips)* | 4,470.6 |
-| `lora` (Method 3, 0.98% params) | 0.000* | 0.295 | 0.218 | **100.0%** | **0.732** *(+22.9%)* | **2.7%** *(8× fewer flips)* | 5,655.5 |
-
-*\*See [RESULTS.md](RESULTS.md) for the root-cause diagnosis of the LoRA JSON-vs-Yes/No probe mismatch, small-object PPE resolution bottleneck, and `merge_and_unload()` latency optimization.*
+> **Audit Status:** The initial v1 L4 run exposed an inverted category-ID fallback (`AUROC = 0.319`), a tiny `n=37` test split, and an unaligned binary probe. The v2 pipeline fixes all 5 items (strict verified schema loading, matched-prevalence `500/150/250` splits, single-pass JSON `hazard_present` token log-probs, `merge_and_unload()`, `dummy_base_rate` baseline, and bidirectional conditioned ASR) and adds a mandatory 2-minute pre-flight gate (`scripts/sanity_check_audit.py`). See [RESULTS.md](RESULTS.md) for the archived v1 post-mortem.
 
 ---
 

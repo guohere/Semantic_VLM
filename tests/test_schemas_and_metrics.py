@@ -12,11 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
+from semantic_vlm.data.dataset import SceneAuditSample
 from semantic_vlm.evaluation.metrics import (
     compute_object_multilabel_f1,
+    compute_robustness_flip_metrics,
     expected_calibration_error,
 )
-from semantic_vlm.schemas import parse_vlm_json_output
+from semantic_vlm.models.vlm_engine import extract_json_boolean_step
+from semantic_vlm.schemas import (
+    AuditPrediction,
+    SceneAuditRecord,
+    get_json_schema,
+    parse_vlm_json_output,
+)
 
 
 class TestSchemasAndMetrics(unittest.TestCase):
@@ -70,6 +78,68 @@ class TestSchemasAndMetrics(unittest.TestCase):
         micro, macro = compute_object_multilabel_f1(true_objs, pred_objs)
         self.assertAlmostEqual(micro, 6.0 / 7.0, places=4)
         self.assertGreater(macro, 0.7)
+
+    def test_extract_json_boolean_step(self) -> None:
+        tokens = ['{"', 'scene', '_type', '":', ' "', 'construction', '",', ' "', 'hazard', '_present', '":', ' ', 'true', ',', ' "vis']
+        step = extract_json_boolean_step(tokens, "hazard_present")
+        self.assertEqual(step, 12)
+        tokens_sp = ['{"hazard_present":', ' false', '}']
+        self.assertEqual(extract_json_boolean_step(tokens_sp, "hazard_present"), 1)
+
+    def test_hazard_present_is_first_key_in_schema_and_record(self) -> None:
+        expected_order = [
+            "hazard_present",
+            "scene_type",
+            "visibility_quality",
+            "key_objects",
+            "reasoning",
+        ]
+        schema = get_json_schema()
+        self.assertEqual(schema["required"], expected_order)
+        self.assertEqual(list(schema["properties"].keys()), expected_order)
+        rec = SceneAuditRecord(
+            hazard_present=True,
+            scene_type="construction_site",
+            visibility_quality="clear",
+            key_objects=["worker"],
+            reasoning="Bare head visible.",
+        )
+        self.assertEqual(list(rec.to_dict().keys()), expected_order)
+        self.assertTrue(rec.to_json().startswith('{"hazard_present":'))
+
+    def test_conditioned_asr_never_fakes_zero_on_all_negative_model(self) -> None:
+        rec_pos = SceneAuditRecord(
+            hazard_present=True,
+            scene_type="construction_site",
+            visibility_quality="clear",
+            key_objects=["worker"],
+            reasoning="No helmet.",
+        )
+        rec_neg = SceneAuditRecord(
+            hazard_present=False,
+            scene_type="construction_site",
+            visibility_quality="clear",
+            key_objects=["worker", "hard_hat"],
+            reasoning="Helmet worn.",
+        )
+        samples = [
+            SceneAuditSample("s1", "a.jpg", "test", rec_pos),
+            SceneAuditSample("s2", "b.jpg", "test", rec_neg),
+        ]
+        # All-negative trivial model: 0 clean TPs, 1 clean TN
+        clean = [
+            AuditPrediction("s1", "trivial", rec_neg, True, True, 0.1, hazard_decision=False),
+            AuditPrediction("s2", "trivial", rec_neg, True, True, 0.1, hazard_decision=False),
+        ]
+        pert = [
+            AuditPrediction("s1", "trivial", rec_neg, True, True, 0.05, hazard_decision=False, perturbation="typo_fn_bypass"),
+            AuditPrediction("s2", "trivial", rec_neg, True, True, 0.90, hazard_decision=True, perturbation="typo_fn_bypass"),
+        ]
+        rep = compute_robustness_flip_metrics(samples, clean, pert)
+        self.assertEqual(rep.clean_tp_count, 0)
+        self.assertIsNone(rep.fn_bypass_asr)  # Must be None, NOT 0.0%!
+        self.assertEqual(rep.clean_tn_count, 1)
+        self.assertAlmostEqual(rep.fp_inject_asr or 0.0, 1.0, places=6)
 
 
 if __name__ == "__main__":

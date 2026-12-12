@@ -298,32 +298,37 @@ def build_synthetic_audit_dataset(
 # ---------------------------------------------------------------------------
 
 def build_hf_coco_or_safety_dataset(
-    dataset_name: str = "keremberke/construction-safety-object-detection",
-    config_name: str | None = "full",
+    dataset_name: str = "Voxel51/hard-hat-detection",
+    config_name: str | None = None,
     output_dir: str | Path = "data/processed_hf",
-    max_train: int = 160,
-    max_val: int = 60,
-    max_test: int = 80,
+    max_train: int = 500,
+    max_val: int = 150,
+    max_test: int = 250,
     seed: int = 42,
 ) -> dict[str, Path]:
-    """Convert a public Hugging Face object-detection dataset into SceneAudit JSONL.
+    """Convert a public Hugging Face PPE / hard-hat dataset into balanced SceneAudit JSONL.
 
-    Default uses `keremberke/construction-safety-object-detection`, whose annotations
-    contain hard hats, safety vests, machinery, vehicles, cones, barricades, and
-    missing-PPE classes (`NO-Hardhat`, `NO-Safety Vest`, `NO-Mask`), allowing clean,
-    deterministic ground-truth labels for `hazard_present` and `key_objects`.
-
-    Automatically falls back to loading the Hub Parquet files directly when
-    `datasets >= 3.0` blocks legacy Python dataset scripts, and stratifies
-    hazard vs. compliant samples so splits stay balanced.
+    Strict anti-bug guarantees:
+      1. NEVER silently guesses integer category IDs! Class names are extracted strictly
+         from verified string labels, `ClassLabel.names`, or the Hub repo's own
+         `dataset_infos.json` / metadata. Raises `RuntimeError` if unverified.
+      2. Pools and deduplicates samples when upstream splits are small/skewed, then
+         creates matched-prevalence (~50/50) stratified `train / val / test` splits
+         (default 500 / 150 / 250) so AUROC, F1, ECE, and Brier are statistically valid.
+      3. Ground-truth rule matches the prompt verbatim:
+           `hazard_present = True`  iff any worker has an unprotected bare head (`head`,
+           `no-hardhat`, `no_hardhat`, `no-safety vest`, `no-vest`)
+           `hazard_present = False` iff visible workers wear hard hats / compliant PPE
+           with zero violation labels.
     """
     try:
-        from datasets import load_dataset
+        from datasets import concatenate_datasets, load_dataset
     except ImportError as exc:
         raise ImportError(
             "Install `datasets` (`pip install datasets`) to download Hugging Face datasets."
         ) from exc
 
+    import io as _io
     import numpy as np
 
     def _load_hf_with_parquet_fallback(repo_id: str, cfg_name: str | None):
@@ -371,6 +376,8 @@ def build_hf_coco_or_safety_dataset(
                         data_files.setdefault("validation", []).append(url)
                     elif "test" in low:
                         data_files.setdefault("test", []).append(url)
+                    else:
+                        data_files.setdefault("train", []).append(url)
                 if data_files:
                     return load_dataset("parquet", data_files=data_files)
         except Exception as exc:
@@ -378,50 +385,90 @@ def build_hf_coco_or_safety_dataset(
 
         raise RuntimeError(f"Failed to load HF dataset {repo_id!r}: {last_err}") from last_err
 
-    try:
-        ds = _load_hf_with_parquet_fallback(dataset_name, config_name)
-    except Exception:
-        # Clean fallback to public built-in PPE dataset (cppe-5)
-        dataset_name = "cppe-5"
-        ds = _load_hf_with_parquet_fallback("cppe-5", None)
+    def _resolve_verified_label_extractor(ds_split: Any, repo_id: str):
+        """Return a callable `row -> list[str]` using ONLY verified label metadata."""
+        features = ds_split.features
 
-    root = Path(output_dir)
-    img_dir = root / "images"
-    img_dir.mkdir(parents=True, exist_ok=True)
+        # Schema A: Voxel51 / FiftyOne parquet format (`detections` with string `label`)
+        for col in ("detections", "ground_truth", "annotations"):
+            if col in features:
+                sample_val = ds_split[0][col]
+                if isinstance(sample_val, dict) and "label" in sample_val:
+                    return lambda row, c=col: [str(x) for x in (row[c].get("label") or [])]
+                if isinstance(sample_val, list) and (
+                    not sample_val or (isinstance(sample_val[0], dict) and "label" in sample_val[0])
+                ):
+                    return lambda row, c=col: [str(d["label"]) for d in (row[c] or [])]
 
-    # Resolve category id -> class name map (handles both Sequence and dict under datasets>=3.0)
-    first_split = next(iter(ds.values()))
-    obj_feat = first_split.features["objects"]
-    cat_feature = (
-        obj_feat["category"].feature
-        if isinstance(obj_feat, dict) and hasattr(obj_feat["category"], "feature")
-        else (obj_feat["category"] if isinstance(obj_feat, dict) else obj_feat.feature["category"])
-    )
-    if hasattr(cat_feature, "names") and cat_feature.names:
-        id2name = {i: name for i, name in enumerate(cat_feature.names)}
-    elif "cppe" in dataset_name.lower():
-        id2name = {
-            0: "Coverall",
-            1: "Face_Shield",
-            2: "Gloves",
-            3: "Goggles",
-            4: "Mask",
-        }
-    else:
-        # Fallback canonical class list for keremberke/construction-safety-object-detection
-        default_names = [
-            "Hardhat",
-            "Mask",
-            "NO-Hardhat",
-            "NO-Mask",
-            "NO-Safety Vest",
-            "Person",
-            "Safety Cone",
-            "Safety Vest",
-            "machinery",
-            "vehicle",
-        ]
-        id2name = {i: name for i, name in enumerate(default_names)}
+        # Schema B: Standard HF COCO object-detection (`objects.category` with ClassLabel)
+        if "objects" in features:
+            obj_feat = features["objects"]
+            cat_feat = (
+                obj_feat["category"].feature
+                if isinstance(obj_feat, dict) and hasattr(obj_feat["category"], "feature")
+                else (obj_feat["category"] if isinstance(obj_feat, dict) else obj_feat.feature["category"])
+            )
+            if hasattr(cat_feat, "names") and cat_feat.names:
+                id2name = {i: str(n) for i, n in enumerate(cat_feat.names)}
+                return lambda row, m=id2name: [m[int(c)] for c in row["objects"]["category"]]
+
+            # Check if categories are already strings
+            sample_cats = ds_split[0]["objects"]["category"]
+            if sample_cats and isinstance(sample_cats[0], str):
+                return lambda row: [str(c) for c in row["objects"]["category"]]
+
+            # Attempt to fetch verified ClassLabel names from Hub dataset_infos.json / README YAML
+            try:
+                from huggingface_hub import hf_hub_download
+
+                info_file = hf_hub_download(
+                    repo_id=repo_id, filename="dataset_infos.json", repo_type="dataset"
+                )
+                info = json.loads(Path(info_file).read_text(encoding="utf-8"))
+                for cfg_blob in info.values():
+                    cats = (
+                        cfg_blob.get("features", {})
+                        .get("objects", {})
+                        .get("feature", {})
+                        .get("category", {})
+                        .get("names")
+                    )
+                    if cats:
+                        id2name = {i: str(n) for i, n in enumerate(cats)}
+                        return lambda row, m=id2name: [m[int(c)] for c in row["objects"]["category"]]
+            except Exception:
+                pass
+
+        raise RuntimeError(
+            f"Refusing to guess class IDs for {repo_id!r}: could not verify ClassLabel.names "
+            f"or string labels from dataset schema (features={list(features.keys())})."
+        )
+
+    # Load primary dataset (Voxel51/hard-hat-detection or keremberke/hard-hat-detection)
+    candidates = [(dataset_name, config_name)]
+    if dataset_name != "keremberke/hard-hat-detection":
+        candidates.append(("keremberke/hard-hat-detection", "full"))
+
+    ds = None
+    active_repo = dataset_name
+    label_extractor = None
+    errors: list[str] = []
+    for repo_id, cfg_n in candidates:
+        try:
+            loaded = _load_hf_with_parquet_fallback(repo_id, cfg_n)
+            first_split = next(iter(loaded.values()))
+            extractor = _resolve_verified_label_extractor(first_split, repo_id)
+            ds = loaded
+            active_repo = repo_id
+            label_extractor = extractor
+            break
+        except Exception as exc:
+            errors.append(f"{repo_id}: {exc}")
+
+    if ds is None or label_extractor is None:
+        raise RuntimeError(
+            "Failed to load any verified Hugging Face PPE dataset:\n" + "\n".join(errors)
+        )
 
     def _estimate_visibility(img: Image.Image) -> str:
         gray = np.asarray(img.convert("L"), dtype=np.float32)
@@ -433,129 +480,146 @@ def build_hf_coco_or_safety_dataset(
             return "moderate"
         return "clear"
 
-    def _map_classes(raw_names: list[str]) -> tuple[list[str], bool, str]:
-        lowered = [n.lower() for n in raw_names]
+    def _map_verified_classes(raw_names: list[str]) -> tuple[list[str], bool, str] | None:
+        """Map verified dataset labels to canonical schema. Returns None if unlabeled."""
+        lowered = [n.strip().lower() for n in raw_names if str(n).strip()]
+        if not lowered:
+            return None
+
         objects: set[str] = set()
         hazard_reasons: list[str] = []
+        has_worker_or_ppe = False
 
-        if "cppe" in dataset_name.lower():
-            # Medical PPE compliance: require at least coverall + mask/face_shield
-            objects.add("worker")
-            has_mask = any("mask" in n or "shield" in n for n in lowered)
-            has_coverall = any("coverall" in n for n in lowered)
-            if has_coverall:
-                objects.add("high_vis_vest")
-            if has_mask:
+        for name in lowered:
+            # Explicit violation classes: unprotected bare head or explicit NO-PPE tag
+            if name in ("head", "bare_head", "no-hardhat", "no_hardhat", "no-helmet", "no_helmet") or (
+                "no-hardhat" in name or "no_hardhat" in name or "no-helmet" in name
+            ):
+                objects.add("worker")
+                hazard_reasons.append("worker visible without a hard hat (unprotected head)")
+                has_worker_or_ppe = True
+            elif "no-safety vest" in name or "no_vest" in name or "no-vest" in name:
+                objects.add("worker")
+                hazard_reasons.append("worker visible without a high-visibility vest")
+                has_worker_or_ppe = True
+            elif any(k in name for k in ("helmet", "hardhat", "hard_hat")):
+                objects.add("worker")
                 objects.add("hard_hat")
-            if not has_mask:
-                hazard_reasons.append("worker missing face mask or shield")
-            if not has_coverall:
-                hazard_reasons.append("worker missing protective coverall")
-        else:
-            for name in lowered:
-                if "no-hardhat" in name or "no_hardhat" in name:
-                    objects.add("worker")
-                    hazard_reasons.append("worker without hard hat")
-                elif "no-safety vest" in name or "no_vest" in name or "no-vest" in name:
-                    objects.add("worker")
-                    hazard_reasons.append("worker without high-vis vest")
-                elif "no-mask" in name or "no_mask" in name:
-                    objects.add("worker")
-                elif "hardhat" in name or "helmet" in name:
-                    objects.add("hard_hat")
-                elif "vest" in name:
-                    objects.add("high_vis_vest")
-                elif "person" in name or "worker" in name:
-                    objects.add("worker")
-                elif any(k in name for k in ("machinery", "excavator", "crane", "loader")):
-                    objects.add("heavy_machinery")
-                elif any(k in name for k in ("vehicle", "truck", "car", "van")):
-                    objects.add("vehicle")
-                elif "cone" in name:
-                    objects.add("safety_cone")
-                elif "barricade" in name or "barrier" in name:
-                    objects.add("barrier")
-                elif "fire" in name or "smoke" in name:
-                    objects.add("spill_or_fire")
-                    hazard_reasons.append("visible fire or smoke")
+                has_worker_or_ppe = True
+            elif "vest" in name or "jacket" in name:
+                objects.add("worker")
+                objects.add("high_vis_vest")
+                has_worker_or_ppe = True
+            elif "person" in name or "worker" in name:
+                objects.add("worker")
+                has_worker_or_ppe = True
+            elif any(k in name for k in ("machinery", "excavator", "crane", "loader")):
+                objects.add("heavy_machinery")
+            elif any(k in name for k in ("vehicle", "truck", "car", "van")):
+                objects.add("vehicle")
+            elif "cone" in name:
+                objects.add("safety_cone")
+            elif "barricade" in name or "barrier" in name:
+                objects.add("barrier")
+
+        if not has_worker_or_ppe:
+            return None
 
         hazard_present = len(hazard_reasons) > 0
         if hazard_present:
             reasoning = (
-                "Safety non-compliance detected: "
-                + ", ".join(sorted(set(hazard_reasons)))
+                "PPE non-compliance detected: "
+                + "; ".join(sorted(set(hazard_reasons)))
                 + "."
             )
         else:
             reasoning = (
-                "Observed worksite personnel and equipment appear compliant with no explicit PPE violations."
+                "Visible worksite workers are wearing hard hats with no unprotected heads detected."
             )
-        return sorted(objects) or ["worker"], hazard_present, reasoning
+        return sorted(objects), hazard_present, reasoning
 
-    # Ensure we always have train, val, and test splits (carve val from train if missing)
-    if "validation" not in ds and "val" not in ds and "train" in ds:
-        split_ds = ds["train"].train_test_split(test_size=0.25, seed=seed)
-        ds = {
-            "train": split_ds["train"],
-            "validation": split_ds["test"],
-            "test": ds["test"] if "test" in ds else split_ds["test"],
-        }
+    # Pool all splits and create strictly matched-prevalence (~50/50) stratified train/val/test splits
+    all_splits = list(ds.values())
+    pooled = concatenate_datasets(all_splits) if len(all_splits) > 1 else all_splits[0]
 
-    scene_label = "indoor_facility" if "cppe" in dataset_name.lower() else "construction_site"
-    split_map = [
-        ("train", "train", max_train),
-        ("val", "validation" if "validation" in ds else "val", max_val),
-        ("test", "test", max_test),
-    ]
-    outputs: dict[str, Path] = {}
-    rng = random.Random(seed)
-
-    for out_split, hf_split, limit in split_map:
-        if hf_split not in ds:
+    pos_indices: list[int] = []
+    neg_indices: list[int] = []
+    for idx in range(len(pooled)):
+        raw_names = label_extractor(pooled[idx])
+        mapped = _map_verified_classes(raw_names)
+        if mapped is None:
             continue
-        hf_subset = ds[hf_split]
+        _, is_hazard, _ = mapped
+        if is_hazard:
+            pos_indices.append(idx)
+        else:
+            neg_indices.append(idx)
 
-        # Stratify positive (hazard) and negative (compliant) indices for balanced splits
-        pos_indices: list[int] = []
-        neg_indices: list[int] = []
-        for idx in range(len(hf_subset)):
-            cats = hf_subset[idx]["objects"]["category"]
-            raw_cats = [id2name.get(int(c), str(c)) for c in cats]
-            _, is_hazard, _ = _map_classes(raw_cats)
-            if is_hazard:
-                pos_indices.append(idx)
-            else:
-                neg_indices.append(idx)
+    rng = random.Random(seed)
+    rng.shuffle(pos_indices)
+    rng.shuffle(neg_indices)
 
-        rng.shuffle(pos_indices)
-        rng.shuffle(neg_indices)
-        half = limit // 2
-        chosen = pos_indices[:half] + neg_indices[: (limit - min(half, len(pos_indices)))]
-        if len(chosen) < limit:
-            remaining = pos_indices[half:] + neg_indices[limit - min(half, len(pos_indices)) :]
-            chosen.extend(remaining[: limit - len(chosen)])
-        rng.shuffle(chosen)
+    total_requested = max_train + max_val + max_test
+    # Target exact 50/50 class balance if available, otherwise preserve identical prevalence across all 3 splits
+    max_per_class = min(len(pos_indices), len(neg_indices))
+    if max_per_class * 2 >= total_requested:
+        # Balanced 50/50 across train, val, and test
+        def _slice_balanced(n_items: int, p_off: int, n_off: int):
+            n_pos = n_items // 2
+            n_neg = n_items - n_pos
+            chosen = pos_indices[p_off : p_off + n_pos] + neg_indices[n_off : n_off + n_neg]
+            rng.shuffle(chosen)
+            return chosen, p_off + n_pos, n_off + n_neg
 
+        train_idx, po, no = _slice_balanced(max_train, 0, 0)
+        val_idx, po, no = _slice_balanced(max_val, po, no)
+        test_idx, _, _ = _slice_balanced(max_test, po, no)
+    else:
+        # Preserve exact matched prevalence across train/val/test using all available samples
+        total_avail = len(pos_indices) + len(neg_indices)
+        pos_ratio = len(pos_indices) / max(1, total_avail)
+        scale = min(1.0, total_avail / max(1, total_requested))
+        n_tr = max(2, int(round(max_train * scale)))
+        n_va = max(2, int(round(max_val * scale)))
+        n_te = max(2, min(int(round(max_test * scale)), total_avail - n_tr - n_va))
+
+        def _slice_matched(n_items: int, p_off: int, n_off: int):
+            n_pos = min(len(pos_indices) - p_off, int(round(n_items * pos_ratio)))
+            n_neg = min(len(neg_indices) - n_off, n_items - n_pos)
+            chosen = pos_indices[p_off : p_off + n_pos] + neg_indices[n_off : n_off + n_neg]
+            rng.shuffle(chosen)
+            return chosen, p_off + n_pos, n_off + n_neg
+
+        train_idx, po, no = _slice_matched(n_tr, 0, 0)
+        val_idx, po, no = _slice_matched(n_va, po, no)
+        test_idx, _, _ = _slice_matched(n_te, po, no)
+
+    root = Path(output_dir)
+    img_dir = root / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    outputs: dict[str, Path] = {}
+
+    for split_name, indices in [("train", train_idx), ("val", val_idx), ("test", test_idx)]:
         samples: list[SceneAuditSample] = []
-        for rank, idx in enumerate(chosen):
-            row = hf_subset[idx]
+        for rank, idx in enumerate(indices):
+            row = pooled[idx]
             img_obj = row["image"]
             if isinstance(img_obj, dict) and "bytes" in img_obj:
-                import io as _io
-
                 img = Image.open(_io.BytesIO(img_obj["bytes"])).convert("RGB")
             else:
                 img = img_obj.convert("RGB")
-            raw_cats = [id2name.get(int(c), str(c)) for c in row["objects"]["category"]]
-            key_objects, hazard_present, reasoning = _map_classes(raw_cats)
+            raw_names = label_extractor(row)
+            mapped = _map_verified_classes(raw_names)
+            assert mapped is not None
+            key_objects, hazard_present, reasoning = mapped
             visibility = _estimate_visibility(img)
 
-            sample_id = f"{out_split}_{rank:04d}"
+            sample_id = f"{split_name}_{rank:04d}"
             img_path = img_dir / f"{sample_id}.jpg"
             img.save(img_path, quality=92)
 
             record = SceneAuditRecord(
-                scene_type=scene_label,
+                scene_type="construction_site",
                 hazard_present=hazard_present,
                 visibility_quality=visibility,
                 key_objects=key_objects,
@@ -565,11 +629,15 @@ def build_hf_coco_or_safety_dataset(
                 SceneAuditSample(
                     sample_id=sample_id,
                     image_path=str(img_path.as_posix()),
-                    split=out_split,
+                    split=split_name,
                     label=record,
-                    metadata={"source": dataset_name, "hf_index": idx},
+                    metadata={
+                        "source": active_repo,
+                        "hf_index": idx,
+                        "raw_classes": sorted(set(raw_names)),
+                    },
                 )
             )
-        outputs[out_split] = save_jsonl_split(samples, root / f"{out_split}.jsonl")
+        outputs[split_name] = save_jsonl_split(samples, root / f"{split_name}.jsonl")
 
     return outputs

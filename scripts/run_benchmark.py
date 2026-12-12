@@ -203,8 +203,36 @@ def _build_fusion_preds(
     return preds
 
 
+def _build_dummy_base_rate_preds(
+    samples: list[SceneAuditSample],
+    base_rate: float,
+    pert_name: str = "clean",
+) -> list[AuditPrediction]:
+    """Sanity baseline: always outputs training/val hazard prevalence `base_rate`."""
+    preds: list[AuditPrediction] = []
+    decision = base_rate >= 0.5
+    for s in samples:
+        preds.append(
+            AuditPrediction(
+                sample_id=s.sample_id,
+                method="dummy_base_rate",
+                record=None,
+                schema_valid=False,
+                strict_json=False,
+                hazard_prob_vlm=base_rate,
+                hazard_decision=decision,
+                decision_threshold=0.5,
+                latency_ms=0.0,
+                visual_tokens=0,
+                generated_tokens=0,
+                perturbation=pert_name,
+            )
+        )
+    return preds
+
+
 def _print_clean_table(reports: list[MethodEvalReport]) -> None:
-    print("\n=== Clean Test Split Comparison ===")
+    print("\n=== Clean Test Split Comparison (Includes dummy_base_rate Sanity Baseline) ===")
     header = (
         f"{'Method':<20} | {'Haz F1':>6} | {'AUROC':>6} | {'ECE':>6} | "
         f"{'Brier':>6} | {'Schema':>6} | {'Obj F1':>6} | {'p50 ms':>7}"
@@ -219,19 +247,27 @@ def _print_clean_table(reports: list[MethodEvalReport]) -> None:
         )
 
 
+def _fmt_opt_pct(val: float | None, count: int) -> str:
+    if val is None:
+        return f"n/a(0)"
+    return f"{val * 100:5.1f}%({count})"
+
+
 def _print_robustness_table(flips: list[RobustnessFlipReport]) -> None:
-    print("\n=== Robustness Ablation (Prediction Flip Rate & F1 Delta) ===")
+    print("\n=== Robustness Ablation (Conditioned ASR on Clean TP/TN + F1 Delta) ===")
     header = (
-        f"{'Method':<20} | {'Perturbation':<18} | {'Flip %':>7} | "
-        f"{'Prob Drift':>10} | {'Clean F1':>8} | {'Pert F1':>7} | {'Delta F1':>8}"
+        f"{'Method':<18} | {'Perturbation':<16} | {'FN-ASR(TP)':>11} | {'FP-ASR(TN)':>11} | "
+        f"{'RawFlip':>7} | {'Drift':>6} | {'CleanF1':>7} | {'PertF1':>6}"
     )
     print(header)
     print("-" * len(header))
     for r in flips:
         print(
-            f"{r.method:<20} | {r.perturbation:<18} | {r.prediction_flip_rate * 100:6.1f}% | "
-            f"{r.hazard_prob_l1_drift:10.3f} | {r.clean_f1:8.3f} | {r.perturbed_f1:7.3f} | "
-            f"{r.f1_delta:+8.3f}"
+            f"{r.method:<18} | {r.perturbation:<16} | "
+            f"{_fmt_opt_pct(r.fn_bypass_asr, r.clean_tp_count):>11} | "
+            f"{_fmt_opt_pct(r.fp_inject_asr, r.clean_tn_count):>11} | "
+            f"{r.prediction_flip_rate * 100:6.1f}% | {r.hazard_prob_l1_drift:6.3f} | "
+            f"{r.clean_f1:7.3f} | {r.perturbed_f1:6.3f}"
         )
 
 
@@ -299,7 +335,9 @@ def run_benchmark(
     test_vlm_clean, test_sig_clean = _run_siglip_and_vlm(
         test_samples, vlm_zs, siglip, clean_spec, label="test/clean"
     )
+    val_base_rate = float(np.mean(y_val))
     clean_preds_by_method: dict[str, list[AuditPrediction]] = {
+        "dummy_base_rate": _build_dummy_base_rate_preds(test_samples, val_base_rate, "clean"),
         "zero_shot": _build_zero_shot_preds(test_vlm_clean, "zero_shot", "clean"),
         "siglip_only": _build_siglip_preds(test_sig_clean, "clean"),
         "fusion_calibrated": _build_fusion_preds(
@@ -389,14 +427,17 @@ def run_benchmark(
     _print_clean_table(clean_reports)
     _print_robustness_table(flip_reports)
 
-    # 4. Generate publication plots
+    # 4. Generate publication plots (exclude dummy_base_rate from PR/reliability curves)
     y_test = np.array([int(s.label.hazard_present) for s in test_samples], dtype=int)
     method_probs = {
         m: np.array([p.effective_hazard_prob for p in preds], dtype=np.float64)
         for m, preds in clean_preds_by_method.items()
+        if m != "dummy_base_rate"
     }
     method_thrs = {
-        m: preds[0].decision_threshold for m, preds in clean_preds_by_method.items()
+        m: preds[0].decision_threshold
+        for m, preds in clean_preds_by_method.items()
+        if m != "dummy_base_rate"
     }
 
     pr_plot = plot_pr_curves(y_test, method_probs, method_thrs, plots_dir / "pr_curves.png")
@@ -404,7 +445,7 @@ def run_benchmark(
         y_test, method_probs, plots_dir / "reliability_diagrams.png", n_bins=cfg.fusion.ece_bins
     )
     cmp_plot = plot_method_comparison(
-        [r for r in clean_reports if r.method != "siglip_only"],
+        [r for r in clean_reports if r.method not in ("siglip_only", "dummy_base_rate")],
         plots_dir / "method_comparison.png",
     )
     rob_plot = (

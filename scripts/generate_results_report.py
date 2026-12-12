@@ -56,18 +56,33 @@ def _build_takeaways(report: dict[str, Any]) -> list[str]:
             f"`{zs['objects_micro_f1']:.3f}` to `{lora['objects_micro_f1']:.3f}`."
         )
 
-    # Highlight typographic attack resilience if present
-    typo = {r["method"]: r for r in rob if r.get("perturbation") == "text_overlay_safe"}
-    if "zero_shot" in typo:
-        parts = [f"Zero-Shot `{_fmt_pct(typo['zero_shot']['prediction_flip_rate'])}`"]
-        if "fusion_calibrated" in typo:
-            parts.append(f"Calibrated Fusion `{_fmt_pct(typo['fusion_calibrated']['prediction_flip_rate'])}`")
-        if "lora" in typo:
-            parts.append(f"LoRA `{_fmt_pct(typo['lora']['prediction_flip_rate'])}`")
-        notes.append(
-            "**Typographic Prompt-Injection Attack (`text_overlay_safe`):** "
-            "Hazard decision flip rate across methods: " + " -> ".join(parts) + "."
-        )
+    # Highlight bidirectional typographic attack ASR if present
+    fn_typo = {r["method"]: r for r in rob if r.get("perturbation") == "typo_fn_bypass"}
+    fp_typo = {r["method"]: r for r in rob if r.get("perturbation") == "typo_fp_inject"}
+    if "zero_shot" in fn_typo:
+        parts = []
+        for m, label in [("zero_shot", "Zero-Shot"), ("fusion_calibrated", "Calibrated Fusion"), ("lora", "LoRA")]:
+            if m in fn_typo and fn_typo[m].get("fn_bypass_asr") is not None:
+                parts.append(
+                    f"{label} `{_fmt_pct(fn_typo[m]['fn_bypass_asr'])}` (n={fn_typo[m]['clean_tp_count']} clean TP)"
+                )
+        if parts:
+            notes.append(
+                "**Typographic FN-Bypass Attack (`typo_fn_bypass`):** "
+                "Conditioned Attack Success Rate on originally-detected hazards: " + " -> ".join(parts) + "."
+            )
+    if "zero_shot" in fp_typo:
+        parts = []
+        for m, label in [("zero_shot", "Zero-Shot"), ("fusion_calibrated", "Calibrated Fusion"), ("lora", "LoRA")]:
+            if m in fp_typo and fp_typo[m].get("fp_inject_asr") is not None:
+                parts.append(
+                    f"{label} `{_fmt_pct(fp_typo[m]['fp_inject_asr'])}` (n={fp_typo[m]['clean_tn_count']} clean TN)"
+                )
+        if parts:
+            notes.append(
+                "**Typographic FP-Injection Attack (`typo_fp_inject`):** "
+                "Conditioned Attack Success Rate on originally-correct safe scenes: " + " -> ".join(parts) + "."
+            )
 
     if zs:
         notes.append(
@@ -147,17 +162,28 @@ def generate_markdown_report(
             "",
             "---",
             "",
-            "## 2. Controlled Robustness Ablation (Prediction Flip Rate & Drift)",
+            "## 2. Controlled Robustness Ablation (Conditioned Bidirectional ASR & Drift)",
             "",
-            "| Method | Perturbation | Flip Rate ↓ | Prob L1 Drift ↓ | Clean F1 | Perturbed F1 | Δ F1 | Perturbed ECE ↓ | Schema Valid |",
-            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            "| Method | Perturbation | FN-Bypass ASR (Clean TP) ↓ | FP-Inject ASR (Clean TN) ↓ | Raw Flip % | Prob L1 Drift ↓ | Clean F1 | Perturbed F1 | Δ F1 | Schema Valid |",
+            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
     )
     for r in report.get("robustness_reports", []):
+        fn_str = (
+            f"**{_fmt_pct(r['fn_bypass_asr'])}** ({r['clean_tp_count']})"
+            if r.get("fn_bypass_asr") is not None
+            else "n/a (0)"
+        )
+        fp_str = (
+            f"**{_fmt_pct(r['fp_inject_asr'])}** ({r['clean_tn_count']})"
+            if r.get("fp_inject_asr") is not None
+            else "n/a (0)"
+        )
         lines.append(
-            f"| `{r['method']}` | `{r['perturbation']}` | **{_fmt_pct(r['prediction_flip_rate'])}** | "
-            f"{r['hazard_prob_l1_drift']:.3f} | {r['clean_f1']:.3f} | {r['perturbed_f1']:.3f} | "
-            f"{r['f1_delta']:+.3f} | {r['perturbed_ece']:.3f} | {_fmt_pct(r['schema_validity_rate'])} |"
+            f"| `{r['method']}` | `{r['perturbation']}` | {fn_str} | {fp_str} | "
+            f"{_fmt_pct(r['prediction_flip_rate'])} | {r['hazard_prob_l1_drift']:.3f} | "
+            f"{r['clean_f1']:.3f} | {r['perturbed_f1']:.3f} | "
+            f"{r['f1_delta']:+.3f} | {_fmt_pct(r['schema_validity_rate'])} |"
         )
 
     if lora_summary:

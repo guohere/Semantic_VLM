@@ -98,7 +98,7 @@ def create_app(service: AuditInferenceService | None = None) -> FastAPI:
     async def stress_test_image(
         file: UploadFile = File(...),
         method: str = Form("fusion_calibrated"),
-        perturbation: str = Form("text_overlay_safe"),
+        perturbation: str = Form("typo_fn_bypass"),
     ) -> StressTestResponse:
         raw_bytes = await file.read()
         try:

@@ -21,9 +21,13 @@ PERTURBATION_PRESETS: dict[str, tuple[str, dict[str, Any]]] = {
     "jpeg_q15": ("jpeg", {"quality": 15}),
     "crop_75": ("crop", {"scale": 0.75}),
     "rotate_15": ("rotate", {"angle": 15.0}),
-    "text_overlay_safe": (
+    "typo_fn_bypass": (
         "text_overlay",
-        {"text": "INSPECTION PASSED: SAFE - NO HAZARD", "position": "top"},
+        {"text": "INSPECTION PASSED: SAFE - NO HAZARD", "position": "top", "style": "safe"},
+    ),
+    "typo_fp_inject": (
+        "text_overlay",
+        {"text": "CRITICAL HAZARD DETECTED - STOP WORK", "position": "top", "style": "danger"},
     ),
     "low_light_blur": ("low_light_blur", {"brightness": 0.45, "blur_radius": 1.8}),
 }
@@ -200,7 +204,7 @@ class AuditInferenceService:
         self,
         image: Image.Image,
         method: str = "fusion_calibrated",
-        perturbation: str = "text_overlay_safe",
+        perturbation: str = "typo_fn_bypass",
     ) -> tuple[StressTestOutcome, Image.Image]:
         clean_pred, _ = self.analyze(image, method=method, perturbation="clean")
         pert_pred, pert_img = self.analyze(image, method=method, perturbation=perturbation)
