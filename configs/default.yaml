@@ -21,7 +21,7 @@ models:
   siglip_model_id: "google/siglip2-base-patch16-224"
   dtype: "bfloat16"
   load_in_4bit: false
-  max_new_tokens: 128
+  max_new_tokens: 96
   temperature: 0.0
 
 fusion:

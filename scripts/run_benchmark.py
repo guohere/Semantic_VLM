@@ -271,18 +271,43 @@ def _print_robustness_table(flips: list[RobustnessFlipReport]) -> None:
         )
 
 
+def _stratified_subset(
+    samples: list[SceneAuditSample], n: int | None
+) -> list[SceneAuditSample]:
+    """Select a deterministic balanced subset of `n` samples (preserving class ratio)."""
+    if n is None or n <= 0 or n >= len(samples):
+        return samples
+    pos = [s for s in samples if s.label.hazard_present]
+    neg = [s for s in samples if not s.label.hazard_present]
+    ratio = len(pos) / max(1, len(samples))
+    n_pos = min(len(pos), max(1, int(round(n * ratio))))
+    n_neg = min(len(neg), n - n_pos)
+    subset = pos[:n_pos] + neg[:n_neg]
+    if len(subset) < n:
+        rem = pos[n_pos:] + neg[n_neg:]
+        subset.extend(rem[: n - len(subset)])
+    # Preserve original test order so clean_preds align cleanly by sample_id
+    keep_ids = {s.sample_id for s in subset}
+    return [s for s in samples if s.sample_id in keep_ids]
+
+
 def run_benchmark(
     config_path: str | Path = "configs/default.yaml",
     backend: str = "mock",
     lora_adapter_path: str | Path | None = None,
     max_samples: int | None = None,
+    robustness_samples: int | None = None,
 ) -> dict[str, Any]:
     cfg = load_config(config_path)
     val_samples = load_jsonl_split(cfg.data.val_file)
     test_samples = load_jsonl_split(cfg.data.test_file)
     if max_samples:
-        val_samples = val_samples[:max_samples]
-        test_samples = test_samples[:max_samples]
+        val_samples = _stratified_subset(val_samples, max_samples)
+        test_samples = _stratified_subset(test_samples, max_samples)
+
+    rob_samples = _stratified_subset(test_samples, robustness_samples)
+    rob_ids = {s.sample_id for s in rob_samples}
+    rob_indices = [i for i, s in enumerate(test_samples) if s.sample_id in rob_ids]
 
     siglip = build_siglip_scorer(backend=backend, model_id=cfg.models.siglip_model_id)
     vlm_zs = build_vlm_engine(
@@ -347,25 +372,31 @@ def run_benchmark(
 
     flip_reports: list[RobustnessFlipReport] = []
     perturbations = [p for p in cfg.robustness.perturbations if p.name != "clean"]
+    zs_clean_rob = [clean_preds_by_method["zero_shot"][i] for i in rob_indices]
+    fus_clean_rob = [clean_preds_by_method["fusion_calibrated"][i] for i in rob_indices]
+
     for spec in perturbations:
-        print(f"Running Zero-Shot & Fusion robustness perturbation: {spec.name}...")
+        print(
+            f"Running Zero-Shot & Fusion robustness perturbation: {spec.name} "
+            f"(N={len(rob_samples)})..."
+        )
         pert_vlm, pert_sig = _run_siglip_and_vlm(
-            test_samples, vlm_zs, siglip, spec, label=f"zs/{spec.name}"
+            rob_samples, vlm_zs, siglip, spec, label=f"zs/{spec.name}"
         )
         zs_pert = _build_zero_shot_preds(pert_vlm, "zero_shot", spec.name)
         fus_pert = _build_fusion_preds(pert_vlm, pert_sig, calibrator, spec.name)
         flip_reports.append(
             compute_robustness_flip_metrics(
-                test_samples,
-                clean_preds_by_method["zero_shot"],
+                rob_samples,
+                zs_clean_rob,
                 zs_pert,
                 ece_bins=cfg.fusion.ece_bins,
             )
         )
         flip_reports.append(
             compute_robustness_flip_metrics(
-                test_samples,
-                clean_preds_by_method["fusion_calibrated"],
+                rob_samples,
+                fus_clean_rob,
                 fus_pert,
                 ece_bins=cfg.fusion.ece_bins,
             )
@@ -399,20 +430,24 @@ def run_benchmark(
         clean_preds_by_method["lora"] = _build_zero_shot_preds(
             test_lora_clean, "lora", "clean"
         )
+        lora_clean_rob = [clean_preds_by_method["lora"][i] for i in rob_indices]
 
         for spec in perturbations:
-            print(f"Running LoRA robustness perturbation: {spec.name}...")
+            print(
+                f"Running LoRA robustness perturbation: {spec.name} "
+                f"(N={len(rob_samples)})..."
+            )
             pert_lora_raw = []
-            for idx, s in enumerate(test_samples, start=1):
+            for idx, s in enumerate(rob_samples, start=1):
                 res = vlm_lora.analyze(apply_perturbation_spec(s.load_image(), spec))
                 pert_lora_raw.append({"sample": s, "res": res})
-                if idx % 10 == 0 or idx == len(test_samples):
-                    print(f"  [lora/{spec.name}] {idx}/{len(test_samples)} samples done", flush=True)
+                if idx % 10 == 0 or idx == len(rob_samples):
+                    print(f"  [lora/{spec.name}] {idx}/{len(rob_samples)} samples done", flush=True)
             lora_pert = _build_zero_shot_preds(pert_lora_raw, "lora", spec.name)
             flip_reports.append(
                 compute_robustness_flip_metrics(
-                    test_samples,
-                    clean_preds_by_method["lora"],
+                    rob_samples,
+                    lora_clean_rob,
                     lora_pert,
                     ece_bins=cfg.fusion.ece_bins,
                 )
@@ -460,6 +495,7 @@ def run_benchmark(
         "split_sizes": {
             "val": len(val_samples),
             "test": len(test_samples),
+            "robustness_test": len(rob_samples),
         },
         "vlm_model_id": cfg.models.vlm_model_id,
         "siglip_model_id": cfg.models.siglip_model_id,
@@ -486,12 +522,19 @@ def main() -> None:
     parser.add_argument("--backend", choices=["mock", "hf"], default="mock")
     parser.add_argument("--lora-adapter", default=None)
     parser.add_argument("--max-samples", type=int, default=None)
+    parser.add_argument(
+        "--robustness-samples",
+        type=int,
+        default=None,
+        help="Optional stratified subset size of test split for perturbation ablations (e.g. 80 or 100).",
+    )
     args = parser.parse_args()
     run_benchmark(
         config_path=args.config,
         backend=args.backend,
         lora_adapter_path=args.lora_adapter,
         max_samples=args.max_samples,
+        robustness_samples=args.robustness_samples,
     )
 
 
