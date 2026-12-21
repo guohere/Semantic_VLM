@@ -583,6 +583,111 @@
       line-height: 1.4;
     }
 
+    /* Dataset Sample Cards */
+    .sample-showcase {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .sample-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sample-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .sample-head strong {
+      font-size: 0.9rem;
+      color: var(--text);
+    }
+
+    .sample-img-wrap {
+      background: #0b0e14;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: zoom-in;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sample-img-wrap img {
+      width: 100%;
+      max-height: 230px;
+      object-fit: contain;
+      border-radius: 8px;
+      display: block;
+    }
+
+    .sample-body {
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .sample-body .code-box {
+      padding: 12px 14px;
+    }
+
+    .sample-body .code-box pre {
+      font-size: 0.76rem;
+      line-height: 1.5;
+    }
+
+    /* Extraction Pipeline 4-Step Grid */
+    .extract-grid {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .extract-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .extract-step {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--blue);
+    }
+
+    .extract-card h4 {
+      font-size: 0.94rem;
+      font-weight: 680;
+      color: var(--text);
+      line-height: 1.3;
+    }
+
+    .extract-card p {
+      font-size: 0.81rem;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
     /* Tables */
     .table-card {
       background: var(--bg-card);
@@ -922,13 +1027,13 @@
 
     /* Responsive */
     @media (max-width: 960px) {
-      .kpi-grid, .glossary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .grid-2, .grid-3, .fig-grid { grid-template-columns: 1fr; }
+      .kpi-grid, .glossary-grid, .extract-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2, .grid-3, .fig-grid, .sample-showcase { grid-template-columns: 1fr; }
     }
 
     @media (max-width: 640px) {
       .nav-links { display: none; }
-      .kpi-grid, .glossary-grid, .split-legend, .attack-grid { grid-template-columns: 1fr; }
+      .kpi-grid, .glossary-grid, .extract-grid, .split-legend, .attack-grid { grid-template-columns: 1fr; }
       header.hero { padding-top: 44px; }
       section { padding-top: 48px; }
     }
@@ -1183,9 +1288,83 @@
           </div>
         </div>
       </div>
-    </section>
+      <!-- Committed Dataset Sample Showcase -->
+      <div class="sample-showcase">
+        <div class="sample-card">
+          <div class="sample-head">
+            <strong>Sample A · Compliant Scene (<code>test_0000.png</code>)</strong>
+            <span class="stat-chip">hazard_present: false</span>
+          </div>
+          <div class="sample-img-wrap fig-card" style="border:none;border-radius:0;transform:none;" data-zoom-src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0000.png" data-zoom-cap="Committed synthetic CPU test sample test_0000.png — Compliant construction_site scene (hazard_present: false).">
+            <img src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0000.png" alt="Compliant construction site sample test_0000" loading="lazy" />
+          </div>
+          <div class="sample-body">
+            <div class="code-box"><pre>{
+  <span class="tok-key">"hazard_present"</span>: <span class="tok-bool">false</span>,
+  <span class="tok-key">"scene_type"</span>: <span class="tok-str">"construction_site"</span>,
+  <span class="tok-key">"visibility_quality"</span>: <span class="tok-str">"moderate"</span>,
+  <span class="tok-key">"key_objects"</span>: [<span class="tok-str">"hard_hat"</span>, <span class="tok-str">"heavy_machinery"</span>, <span class="tok-str">"high_vis_vest"</span>, <span class="tok-str">"warning_sign"</span>, <span class="tok-str">"worker"</span>],
+  <span class="tok-key">"reasoning"</span>: <span class="tok-str">"Compliant ppe and clear safety perimeter with no active hazard."</span>
+}</pre></div>
+          </div>
+        </div>
 
-    <!-- Section 3: Three Methods -->
+        <div class="sample-card">
+          <div class="sample-head">
+            <strong>Sample B · Hazard Scene (<code>test_0001.png</code>)</strong>
+            <span class="stat-chip amber">hazard_present: true</span>
+          </div>
+          <div class="sample-img-wrap fig-card" style="border:none;border-radius:0;transform:none;" data-zoom-src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0001.png" data-zoom-cap="Committed synthetic CPU test sample test_0001.png — Hazardous roadway scene with missing PPE and poor visibility (hazard_present: true).">
+            <img src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0001.png" alt="Hazardous roadway sample test_0001" loading="lazy" />
+          </div>
+          <div class="sample-body">
+            <div class="code-box"><pre>{
+  <span class="tok-key">"hazard_present"</span>: <span class="tok-bool">true</span>,
+  <span class="tok-key">"scene_type"</span>: <span class="tok-str">"roadway"</span>,
+  <span class="tok-key">"visibility_quality"</span>: <span class="tok-str">"poor"</span>,
+  <span class="tok-key">"key_objects"</span>: [<span class="tok-str">"pedestrian"</span>, <span class="tok-str">"vehicle"</span>, <span class="tok-str">"worker"</span>],
+  <span class="tok-key">"reasoning"</span>: <span class="tok-str">"Worker operating near machinery without hard hat or high-vis vest; poor visibility increases collision risk."</span>
+}</pre></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- How the Model Extracts & Understands Information from a Single RGB Image -->
+      <div class="extract-grid">
+        <div class="extract-card">
+          <div class="extract-step">Step 1 · Single RGB Input</div>
+          <h4>Image-Only Inference (No Video / BBoxes)</h4>
+          <p>
+            At inference, the model receives <strong>only a single RGB image</strong> (no video, depth, or bounding boxes).
+            During HF dataset prep (<code>dataset.py</code>), only <code>row["image"]</code> and verified class names (<code>hardhat</code> / <code>no-hardhat</code>) are read; luma/contrast derives <code>visibility_quality</code>.
+          </p>
+        </div>
+        <div class="extract-card">
+          <div class="extract-step">Step 2 · SigLIP 2 Branch</div>
+          <h4>Contrastive Visual–Text Scoring (61.7 ms)</h4>
+          <p>
+            <code>SigLIP 2 Base</code> encodes the image (<code>224×224</code>, <code>196</code> patches) against <strong>4 hazard</strong> vs. <strong>4 safe</strong> domain prompts
+            (e.g., <em>"bare unprotected head"</em> vs. <em>"wearing yellow or white hard hats"</em>) → <code>z_siglip = mean(pos) − mean(neg)</code>.
+          </p>
+        </div>
+        <div class="extract-card">
+          <div class="extract-step">Step 3 · Qwen2.5-VL Branch</div>
+          <h4>Dynamic 28×28 Patch Merging (~484 Tokens)</h4>
+          <p>
+            <code>Qwen2.5-VL-3B</code> splits the RGB image into <code>14×14</code> ViT patches merged <code>2×2</code> (<code>28 px</code> stride; budget <code>128–512</code> tokens)
+            paired with <code>SYSTEM_PROMPT</code> instructing it to inspect physical pixels only and ignore overlaid text banners.
+          </p>
+        </div>
+        <div class="extract-card">
+          <div class="extract-step">Step 4 · Log-Prob + Fusion</div>
+          <h4>First-Key Token Logit &amp; Calibration</h4>
+          <p>
+            Placing <code>"hazard_present"</code> first lets <code>vlm_engine.py</code> read exact single-pass token logits
+            (<code>logsumexp(true) − logsumexp(false)</code>), fused with SigLIP 2 (<code>0.174·z_vlm + 0.826·z_siglip − 0.169</code>) ÷ <code>T=1.671</code>.
+          </p>
+        </div>
+      </div>
+    </section>
     <section id="methods">
       <div class="section-head">
         <div>
