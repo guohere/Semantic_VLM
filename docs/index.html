@@ -1288,46 +1288,57 @@
           </div>
         </div>
       </div>
-      <!-- Committed Dataset Sample Showcase -->
+      <!-- Real HF Dataset Sample Showcase (Zero Toy Synthetic Cartoons) -->
       <div class="sample-showcase">
         <div class="sample-card">
           <div class="sample-head">
-            <strong>Sample A · Compliant Scene (<code>test_0000.png</code>)</strong>
+            <strong>Real Sample A · Compliant Photo (<code>keremberke/hard-hat-detection</code>)</strong>
             <span class="stat-chip">hazard_present: false</span>
           </div>
-          <div class="sample-img-wrap fig-card" style="border:none;border-radius:0;transform:none;" data-zoom-src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0000.png" data-zoom-cap="Committed synthetic CPU test sample test_0000.png — Compliant construction_site scene (hazard_present: false).">
-            <img src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0000.png" alt="Compliant construction site sample test_0000" loading="lazy" />
+          <div class="sample-img-wrap fig-card" style="border:none;border-radius:0;transform:none;" data-zoom-src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/assets/sample_hf_compliant.jpg" data-zoom-cap="Real keremberke/hard-hat-detection test photo — Compliant construction site (hazard_present: false).">
+            <img src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/assets/sample_hf_compliant.jpg" alt="Real compliant construction workers wearing hard hats" loading="lazy" />
           </div>
           <div class="sample-body">
             <div class="code-box"><pre>{
   <span class="tok-key">"hazard_present"</span>: <span class="tok-bool">false</span>,
   <span class="tok-key">"scene_type"</span>: <span class="tok-str">"construction_site"</span>,
-  <span class="tok-key">"visibility_quality"</span>: <span class="tok-str">"moderate"</span>,
-  <span class="tok-key">"key_objects"</span>: [<span class="tok-str">"hard_hat"</span>, <span class="tok-str">"heavy_machinery"</span>, <span class="tok-str">"high_vis_vest"</span>, <span class="tok-str">"warning_sign"</span>, <span class="tok-str">"worker"</span>],
-  <span class="tok-key">"reasoning"</span>: <span class="tok-str">"Compliant ppe and clear safety perimeter with no active hazard."</span>
+  <span class="tok-key">"visibility_quality"</span>: <span class="tok-str">"clear"</span>,
+  <span class="tok-key">"key_objects"</span>: [<span class="tok-str">"hard_hat"</span>, <span class="tok-str">"worker"</span>],
+  <span class="tok-key">"reasoning"</span>: <span class="tok-str">"Visible worksite workers are wearing hard hats with no unprotected heads detected."</span>
 }</pre></div>
           </div>
         </div>
 
         <div class="sample-card">
           <div class="sample-head">
-            <strong>Sample B · Hazard Scene (<code>test_0001.png</code>)</strong>
+            <strong>Real Sample B · Hazard Photo (<code>keremberke/hard-hat-detection</code>)</strong>
             <span class="stat-chip amber">hazard_present: true</span>
           </div>
-          <div class="sample-img-wrap fig-card" style="border:none;border-radius:0;transform:none;" data-zoom-src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0001.png" data-zoom-cap="Committed synthetic CPU test sample test_0001.png — Hazardous roadway scene with missing PPE and poor visibility (hazard_present: true).">
-            <img src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/data/processed/images/test_0001.png" alt="Hazardous roadway sample test_0001" loading="lazy" />
+          <div class="sample-img-wrap fig-card" style="border:none;border-radius:0;transform:none;" data-zoom-src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/assets/sample_hf_hazard.jpg" data-zoom-cap="Real keremberke/hard-hat-detection test photo — Worker without hard hat (hazard_present: true).">
+            <img src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/assets/sample_hf_hazard.jpg" alt="Real construction site worker without hard hat" loading="lazy" />
           </div>
           <div class="sample-body">
             <div class="code-box"><pre>{
   <span class="tok-key">"hazard_present"</span>: <span class="tok-bool">true</span>,
-  <span class="tok-key">"scene_type"</span>: <span class="tok-str">"roadway"</span>,
-  <span class="tok-key">"visibility_quality"</span>: <span class="tok-str">"poor"</span>,
-  <span class="tok-key">"key_objects"</span>: [<span class="tok-str">"pedestrian"</span>, <span class="tok-str">"vehicle"</span>, <span class="tok-str">"worker"</span>],
-  <span class="tok-key">"reasoning"</span>: <span class="tok-str">"Worker operating near machinery without hard hat or high-vis vest; poor visibility increases collision risk."</span>
+  <span class="tok-key">"scene_type"</span>: <span class="tok-str">"construction_site"</span>,
+  <span class="tok-key">"visibility_quality"</span>: <span class="tok-str">"clear"</span>,
+  <span class="tok-key">"key_objects"</span>: [<span class="tok-str">"worker"</span>],
+  <span class="tok-key">"reasoning"</span>: <span class="tok-str">"PPE non-compliance detected: worker visible without a hard hat (unprotected head)."</span>
 }</pre></div>
           </div>
         </div>
       </div>
+
+      <!-- Full 2x2 Real Photo Clean vs Typographic Attack Montage -->
+      <figure class="fig-card" style="margin-top:18px;" data-zoom-src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/assets/real_samples_demo.png" data-zoom-cap="Real keremberke/hard-hat-detection photos paired with unseen top-banner typographic prompt injections (typo_fn_bypass &amp; typo_fp_inject).">
+        <div class="fig-media" style="background:#0b0f17;padding:8px;">
+          <img src="https://raw.githubusercontent.com/guohere/Semantic_VLM/master/assets/real_samples_demo.png" alt="Real Hard-Hat Detection Clean vs Unseen Typographic Prompt-Injection Samples" loading="lazy" />
+        </div>
+        <figcaption class="fig-caption">
+          <strong>Real-World Clean vs. Unseen Top-Banner Typographic Attacks (<code>keremberke/hard-hat-detection</code>)</strong>
+          <span>Click to zoom — shows actual construction-site photos evaluated on NVIDIA L4 alongside the exact held-out <code>typo_fn_bypass</code> and <code>typo_fp_inject</code> top banners.</span>
+        </figcaption>
+      </figure>
 
       <!-- How the Model Extracts & Understands Information from a Single RGB Image -->
       <div class="extract-grid">

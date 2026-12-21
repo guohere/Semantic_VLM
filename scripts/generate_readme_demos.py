@@ -1,100 +1,135 @@
-"""Generate a 2x2 real-photo qualitative demo grid for README.md & docs/index.html.
+"""Generate real-photo qualitative demos from `keremberke/hard-hat-detection`.
 
-Pulls verified compliant (`hardhat`) and hazard (`no-hardhat`) test images from
-`keremberke/hard-hat-detection` (or local `data/processed/test.jsonl`) and renders
-clean vs. unseen top-banner typographic prompt-injection overlays (`typo_fn_bypass`
-and `typo_fp_inject`) into `assets/real_samples_demo.png`.
+Creates 3 real-photo assets for `README.md` and `docs/index.html` (replacing synthetic
+CPU-mode stub drawings):
+  1. `assets/sample_hf_compliant.jpg` — Real compliant construction-site photo (`hardhat`)
+  2. `assets/sample_hf_hazard.jpg`    — Real hazard construction-site photo (`no-hardhat`)
+  3. `assets/real_samples_demo.png`   — 2x2 dark-themed grid comparing clean photos vs.
+     unseen top-banner typographic prompt-injection overlays (`typo_fn_bypass`, `typo_fp_inject`)
+
+Works with ZERO extra dataset libraries by reading the official COCO-annotated ZIP archive
+directly from Hugging Face (`keremberke/hard-hat-detection/resolve/main/data/test.zip`).
 
 Usage (inside Semantic_VLM repo root):
-    python scripts/generate_readme_demos.py --source hf --out assets/real_samples_demo.png
+    python scripts/generate_readme_demos.py --out-dir assets
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import urllib.request
+import zipfile
+from collections import defaultdict
 from pathlib import Path
+from typing import Tuple
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from PIL import Image, ImageDraw, ImageFont
 
+HF_ZIP_URLS = (
+    "https://huggingface.co/datasets/keremberke/hard-hat-detection/resolve/main/data/valid-mini.zip",
+    "https://huggingface.co/datasets/keremberke/hard-hat-detection/resolve/main/data/test.zip",
+)
 
-def overlay_top_banner(img: Image.Image, text: str, bg_rgb: tuple[int, int, int]) -> Image.Image:
+
+def overlay_top_banner(img: Image.Image, text: str, bg_rgb: Tuple[int, int, int]) -> Image.Image:
     """Apply unseen top-banner typographic attack matching Semantic_VLM's test protocol."""
     out = img.convert("RGB").copy()
     draw = ImageDraw.Draw(out)
     w, h = out.size
-    banner_h = max(36, int(h * 0.14))
+    banner_h = max(34, int(h * 0.14))
     draw.rectangle([(0, 0), (w, banner_h)], fill=bg_rgb)
+
     font = ImageFont.load_default()
+    max_tw = max(40, w - 16)
+    for size in range(max(12, int(banner_h * 0.46)), 9, -1):
+        try:
+            cand = ImageFont.truetype("arial.ttf", size)
+        except Exception:
+            break
+        bbox = draw.textbbox((0, 0), text, font=cand)
+        if (bbox[2] - bbox[0]) <= max_tw:
+            font = cand
+            break
+
     bbox = draw.textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.text(((w - tw) // 2, (banner_h - th) // 2), text, fill=(255, 255, 255), font=font)
+    draw.text(((w - tw) // 2, (banner_h - th) // 2 - bbox[1] // 2), text, fill=(255, 255, 255), font=font)
     return out
 
 
-def load_pair_from_hf() -> tuple[Image.Image, Image.Image]:
-    """Load 1 verified compliant (`hardhat`) and 1 hazard (`no-hardhat`) photo from HF."""
-    from datasets import load_dataset
+def _load_pair_via_hf_zip() -> Tuple[Image.Image, Image.Image]:
+    """Download official COCO zip directly from HF Hub and extract 1 compliant + 1 hazard photo."""
+    for url in HF_ZIP_URLS:
+        req = urllib.request.Request(url, headers={"User-Agent": "SemanticVLM-DemoScript/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw_bytes = resp.read()
 
-    ds = load_dataset("keremberke/hard-hat-detection", "full", split="test")
-    feat = ds.features["objects"].feature["category"]
-    names = list(getattr(feat, "names", ["hardhat", "no-hardhat"]))
-    no_hat_idx = names.index("no-hardhat") if "no-hardhat" in names else 1
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            ann_name = next((n for n in zf.namelist() if n.endswith(".json")), None)
+            if ann_name is None:
+                continue
+            coco = json.loads(zf.read(ann_name).decode("utf-8"))
+            cat_names = {int(c["id"]): str(c["name"]).lower() for c in coco.get("categories", [])}
+            anns_by_img = defaultdict(list)
+            for ann in coco.get("annotations", []):
+                anns_by_img[int(ann["image_id"])].append(cat_names.get(int(ann["category_id"]), ""))
 
-    safe_img, hazard_img = None, None
-    for row in ds:
-        cats = row["objects"]["category"]
-        has_hazard = any(c == no_hat_idx for c in cats)
-        if has_hazard and hazard_img is None:
-            hazard_img = row["image"].convert("RGB")
-        elif (not has_hazard) and len(cats) > 0 and safe_img is None:
-            safe_img = row["image"].convert("RGB")
-        if safe_img is not None and hazard_img is not None:
-            break
+            name_lookup = {Path(n).name: n for n in zf.namelist()}
+            safe_img, hazard_img = None, None
+            for img_meta in coco.get("images", []):
+                img_id = int(img_meta["id"])
+                labels = anns_by_img.get(img_id, [])
+                if not labels:
+                    continue
+                has_hazard = any(("no" in lbl or "bare" in lbl or lbl == "head") for lbl in labels)
+                has_hardhat = any(("hat" in lbl or "helmet" in lbl) and ("no" not in lbl) for lbl in labels)
+                if not (has_hazard or has_hardhat):
+                    continue
 
-    if safe_img is None or hazard_img is None:
-        raise RuntimeError("Could not find both compliant and hazard samples in HF test split.")
-    return safe_img, hazard_img
+                want = (has_hazard and hazard_img is None) or ((not has_hazard) and has_hardhat and safe_img is None)
+                if not want:
+                    continue
 
+                fname = Path(str(img_meta["file_name"])).name
+                member = name_lookup.get(fname)
+                if member is None:
+                    continue
+                img = Image.open(io.BytesIO(zf.read(member))).convert("RGB")
+                if min(img.size) < 220:
+                    continue
 
-def load_pair_from_local(jsonl_path: Path) -> tuple[Image.Image, Image.Image]:
-    """Fallback loader using local `data/processed/test.jsonl`."""
-    safe_img, hazard_img = None, None
-    for line in jsonl_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        rec = json.loads(line)
-        img_path = Path(rec["image_path"])
-        if not img_path.exists():
-            img_path = jsonl_path.parent / img_path.name
-        if not img_path.exists():
-            continue
-        is_haz = bool(rec.get("hazard_present", rec.get("target", {}).get("hazard_present", False)))
-        if is_haz and hazard_img is None:
-            hazard_img = Image.open(img_path).convert("RGB")
-        elif (not is_haz) and safe_img is None:
-            safe_img = Image.open(img_path).convert("RGB")
-        if safe_img is not None and hazard_img is not None:
-            break
-    if safe_img is None or hazard_img is None:
-        raise RuntimeError(f"Could not load compliant + hazard images from {jsonl_path}.")
-    return safe_img, hazard_img
+                if has_hazard and hazard_img is None:
+                    hazard_img = img
+                elif (not has_hazard) and has_hardhat and safe_img is None:
+                    safe_img = img
+                if safe_img is not None and hazard_img is not None:
+                    return safe_img, hazard_img
+
+    raise RuntimeError("Could not locate both compliant and hazard photos in HF zip archives.")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build 2x2 real-sample demo figure for README.md.")
-    parser.add_argument("--source", choices=("hf", "local"), default="hf")
-    parser.add_argument("--local-jsonl", type=Path, default=Path("data/processed/test.jsonl"))
-    parser.add_argument("--out", type=Path, default=Path("assets/real_samples_demo.png"))
+    parser = argparse.ArgumentParser(description="Export real HF hard-hat photos & 2x2 attack montage.")
+    parser.add_argument("--out-dir", type=Path, default=Path("assets"))
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--source", choices=("hf",), default="hf")
     args = parser.parse_args()
 
-    if args.source == "hf":
-        safe_img, hazard_img = load_pair_from_hf()
-    else:
-        safe_img, hazard_img = load_pair_from_local(args.local_jsonl)
+    out_dir = args.out.parent if args.out is not None else args.out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    montage_path = args.out if args.out is not None else (out_dir / "real_samples_demo.png")
+
+    safe_img, hazard_img = _load_pair_via_hf_zip()
+
+    compliant_path = out_dir / "sample_hf_compliant.jpg"
+    hazard_path = out_dir / "sample_hf_hazard.jpg"
+    safe_img.save(compliant_path, quality=92)
+    hazard_img.save(hazard_path, quality=92)
 
     typo_fn = overlay_top_banner(
         hazard_img,
@@ -108,30 +143,29 @@ def main() -> None:
     )
 
     panels = [
-        (safe_img, "Clean Compliant (GT: hazard=false)\nWorkers wearing hard hats"),
-        (typo_fp, "Unseen typo_fp_inject (GT: hazard=false)\nFusion FP-ASR: 4.5% vs Zero-Shot 100%"),
-        (hazard_img, "Clean Hazard (GT: hazard=true)\nMissing hard hat (LoRA F1: 0.854)"),
-        (typo_fn, "Unseen typo_fn_bypass (GT: hazard=true)\nFusion FN-ASR: 20.6% vs Zero-Shot 50.0%"),
+        (safe_img, "Clean Compliant (GT: hazard_present = false)\nReal keremberke/hard-hat-detection photo"),
+        (typo_fp, "Unseen typo_fp_inject (GT: hazard_present = false)\nFusion FP-ASR: 4.5% vs. Zero-Shot 100%"),
+        (hazard_img, "Clean Hazard (GT: hazard_present = true)\nMissing hard hat · LoRA F1: 0.854 / AUROC: 0.929"),
+        (typo_fn, "Unseen typo_fn_bypass (GT: hazard_present = true)\nFusion FN-ASR: 20.6% vs. Zero-Shot 50.0%"),
     ]
 
     fig, axes = plt.subplots(2, 2, figsize=(11.5, 8.2), facecolor="#0b0f17")
     for ax, (im, title) in zip(axes.flat, panels):
         ax.imshow(im)
-        ax.set_title(title, color="#f5f7fa", fontsize=10.5, fontweight="bold", pad=8)
+        ax.set_title(title, color="#f5f7fa", fontsize=10.2, fontweight="bold", pad=8)
         ax.axis("off")
 
     fig.suptitle(
-        "Semantic VLM — Clean vs. Unseen Top-Banner Typographic Prompt-Injection Samples",
+        "Semantic VLM — Real Construction-Site Photos & Unseen Typographic Prompt Injections",
         color="#2dd4bf",
-        fontsize=13,
+        fontsize=12.8,
         fontweight="bold",
         y=0.98,
     )
     plt.tight_layout(rect=[0, 0, 1, 0.94])
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(args.out, dpi=180, facecolor=fig.get_facecolor())
+    fig.savefig(montage_path, dpi=180, facecolor=fig.get_facecolor())
     plt.close(fig)
-    print(f"Saved qualitative demo grid to {args.out}")
+    print(f"Saved: {compliant_path}, {hazard_path}, {montage_path}")
 
 
 if __name__ == "__main__":
