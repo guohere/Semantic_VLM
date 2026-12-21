@@ -31,8 +31,8 @@ import matplotlib.pyplot as plt
 from PIL import Image, ImageDraw, ImageFont
 
 HF_ZIP_URLS = (
-    "https://huggingface.co/datasets/keremberke/hard-hat-detection/resolve/main/data/valid-mini.zip",
     "https://huggingface.co/datasets/keremberke/hard-hat-detection/resolve/main/data/test.zip",
+    "https://huggingface.co/datasets/keremberke/hard-hat-detection/resolve/main/data/valid-mini.zip",
 )
 
 
@@ -76,8 +76,11 @@ def _load_pair_via_hf_zip() -> Tuple[Image.Image, Image.Image]:
             coco = json.loads(zf.read(ann_name).decode("utf-8"))
             cat_names = {int(c["id"]): str(c["name"]).lower() for c in coco.get("categories", [])}
             anns_by_img = defaultdict(list)
+            bboxes_by_img = defaultdict(list)
             for ann in coco.get("annotations", []):
-                anns_by_img[int(ann["image_id"])].append(cat_names.get(int(ann["category_id"]), ""))
+                iid = int(ann["image_id"])
+                anns_by_img[iid].append(cat_names.get(int(ann["category_id"]), ""))
+                bboxes_by_img[iid].append(ann.get("bbox", [0, 0, 0, 0]))
 
             name_lookup = {Path(n).name: n for n in zf.namelist()}
             safe_img, hazard_img = None, None
@@ -101,6 +104,16 @@ def _load_pair_via_hf_zip() -> Tuple[Image.Image, Image.Image]:
                     continue
                 img = Image.open(io.BytesIO(zf.read(member))).convert("RGB")
                 if min(img.size) < 220:
+                    continue
+
+                # For hazard showcase, pick an actual construction site where both hard-hat
+                # and bare-headed workers appear (skips generic stock/selfie `no-hardhat` photos).
+                img_area = float(img.size[0] * img.size[1])
+                max_box_ratio = max(
+                    ((float(b[2]) * float(b[3])) / max(1.0, img_area) for b in bboxes_by_img[img_id]),
+                    default=0.0,
+                )
+                if has_hazard and ((not has_hardhat) or max_box_ratio > 0.25):
                     continue
 
                 if has_hazard and hazard_img is None:
@@ -143,26 +156,26 @@ def main() -> None:
     )
 
     panels = [
-        (safe_img, "Clean Compliant (GT: hazard_present = false)\nReal keremberke/hard-hat-detection photo"),
-        (typo_fp, "Unseen typo_fp_inject (GT: hazard_present = false)\nFusion FP-ASR: 4.5% vs. Zero-Shot 100%"),
-        (hazard_img, "Clean Hazard (GT: hazard_present = true)\nMissing hard hat · LoRA F1: 0.854 / AUROC: 0.929"),
-        (typo_fn, "Unseen typo_fn_bypass (GT: hazard_present = true)\nFusion FN-ASR: 20.6% vs. Zero-Shot 50.0%"),
+        (safe_img, "Clean Compliant (GT: hazard_present = false)\nReal keremberke/hard-hat-detection test split"),
+        (typo_fp, "Unseen typo_fp_inject (GT: hazard_present = false)\nAggregate L4 Test (N=80): Fusion FP-ASR 4.5% vs. Zero-Shot 100%"),
+        (hazard_img, "Clean Hazard (GT: hazard_present = true)\nAggregate L4 Test (N=250): LoRA F1 0.854 / AUROC 0.929"),
+        (typo_fn, "Unseen typo_fn_bypass (GT: hazard_present = true)\nAggregate L4 Test (N=80): Fusion FN-ASR 20.6% vs. Zero-Shot 50.0%"),
     ]
 
-    fig, axes = plt.subplots(2, 2, figsize=(11.5, 8.2), facecolor="#0b0f17")
+    fig, axes = plt.subplots(2, 2, figsize=(12.4, 8.4), facecolor="#0b0f17")
     for ax, (im, title) in zip(axes.flat, panels):
         ax.imshow(im)
-        ax.set_title(title, color="#f5f7fa", fontsize=10.2, fontweight="bold", pad=8)
+        ax.set_title(title, color="#f5f7fa", fontsize=9.2, fontweight="bold", pad=8)
         ax.axis("off")
 
     fig.suptitle(
-        "Semantic VLM — Real Construction-Site Photos & Unseen Typographic Prompt Injections",
+        "Semantic VLM — Real Construction-Site Photos (test split) & Unseen Typographic Prompt Injections",
         color="#2dd4bf",
-        fontsize=12.8,
+        fontsize=12.6,
         fontweight="bold",
         y=0.98,
     )
-    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    plt.tight_layout(rect=[0.01, 0.01, 0.99, 0.93], w_pad=3.2, h_pad=2.4)
     fig.savefig(montage_path, dpi=180, facecolor=fig.get_facecolor())
     plt.close(fig)
     print(f"Saved: {compliant_path}, {hazard_path}, {montage_path}")
