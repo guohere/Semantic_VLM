@@ -15,7 +15,7 @@ A modular, scientifically rigorous laboratory for **structured visual scene & sa
 
 ### 1. Real Dataset Samples & Unseen Typographic Prompt-Injection Showcase
 
-The verified NVIDIA L4 benchmark trains and evaluates on **real construction-site photographs** from Hugging Face [`keremberke/hard-hat-detection`](https://huggingface.co/datasets/keremberke/hard-hat-detection) *(note: `data/processed/images/test_*.png` are only offline synthetic CPU smoke-test stubs)*.
+The verified NVIDIA L4 benchmark trains and evaluates on **real construction-site photographs** from Hugging Face [`keremberke/hard-hat-detection`](https://huggingface.co/datasets/keremberke/hard-hat-detection) *(note: `data/processed/images/test_*.png` are only offline synthetic CPU smoke-test stubs)*. Below are representative daytime `test`-split photos paired with the exact held-out top-banner typographic attacks and aggregate NVIDIA L4 test statistics (`N = 250` clean, `N = 80` robustness):
 
 ![Real Hard-Hat Detection Clean vs Unseen Typographic Prompt-Injection Samples](assets/real_samples_demo.png)
 

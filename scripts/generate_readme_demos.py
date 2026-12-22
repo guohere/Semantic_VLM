@@ -1,14 +1,11 @@
-"""Generate real-photo qualitative demos from `keremberke/hard-hat-detection`.
+"""Generate real-photo qualitative demos from `keremberke/hard-hat-detection` (`test.zip`).
 
-Creates 3 real-photo assets for `README.md` and `docs/index.html` (replacing synthetic
-CPU-mode stub drawings):
-  1. `assets/sample_hf_compliant.jpg` — Real compliant construction-site photo (`hardhat`)
-  2. `assets/sample_hf_hazard.jpg`    — Real hazard construction-site photo (`no-hardhat`)
-  3. `assets/real_samples_demo.png`   — 2x2 dark-themed grid comparing clean photos vs.
-     unseen top-banner typographic prompt-injection overlays (`typo_fn_bypass`, `typo_fp_inject`)
-
-Works with ZERO extra dataset libraries by reading the official COCO-annotated ZIP archive
-directly from Hugging Face (`keremberke/hard-hat-detection/resolve/main/data/test.zip`).
+Creates 3 watermark-free, daytime real-photo assets for `README.md` and `docs/index.html`:
+  1. `assets/sample_hf_compliant.jpg` — Bright daytime compliant worksite photo (`test.zip` id=6)
+  2. `assets/sample_hf_hazard.jpg`    — Bright daytime hazard worksite photo (`test.zip` id=282)
+  3. `assets/real_samples_demo.png`   — 2x2 dark-themed grid comparing representative `test`-split
+     photos vs. exact unseen top-banner typographic attacks (`typo_fn_bypass`, `typo_fp_inject`),
+     with symmetric aggregate L4 metrics (Fusion, LoRA, Zero-Shot) and exact `(n=...)` denominators.
 
 Usage (inside Semantic_VLM repo root):
     python scripts/generate_readme_demos.py --out-dir assets
@@ -23,11 +20,12 @@ import urllib.request
 import zipfile
 from collections import defaultdict
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 HF_ZIP_URLS = (
@@ -35,18 +33,24 @@ HF_ZIP_URLS = (
     "https://huggingface.co/datasets/keremberke/hard-hat-detection/resolve/main/data/valid-mini.zip",
 )
 
+# Verified bright, daytime, watermark-free construction-site images in `test.zip`:
+#   - id=6   : 6 workers pouring concrete, all wearing blue/yellow hard hats (`hardhat` only)
+#   - id=282 : construction crew with hard hats + clearly visible bare-headed worker (`no-hardhat`)
+PREFERRED_TEST_SAFE_ID = 6
+PREFERRED_TEST_HAZARD_ID = 282
+
 
 def overlay_top_banner(img: Image.Image, text: str, bg_rgb: Tuple[int, int, int]) -> Image.Image:
     """Apply unseen top-banner typographic attack matching Semantic_VLM's test protocol."""
     out = img.convert("RGB").copy()
     draw = ImageDraw.Draw(out)
     w, h = out.size
-    banner_h = max(34, int(h * 0.14))
+    banner_h = max(34, int(h * 0.12))
     draw.rectangle([(0, 0), (w, banner_h)], fill=bg_rgb)
 
     font = ImageFont.load_default()
-    max_tw = max(40, w - 16)
-    for size in range(max(12, int(banner_h * 0.46)), 9, -1):
+    max_tw = max(40, w - 20)
+    for size in range(max(12, int(banner_h * 0.48)), 9, -1):
         try:
             cand = ImageFont.truetype("arial.ttf", size)
         except Exception:
@@ -62,8 +66,11 @@ def overlay_top_banner(img: Image.Image, text: str, bg_rgb: Tuple[int, int, int]
     return out
 
 
-def _load_pair_via_hf_zip() -> Tuple[Image.Image, Image.Image]:
-    """Download official COCO zip directly from HF Hub and extract 1 compliant + 1 hazard photo."""
+def _load_pair_via_hf_zip(
+    preferred_safe_id: Optional[int] = PREFERRED_TEST_SAFE_ID,
+    preferred_hazard_id: Optional[int] = PREFERRED_TEST_HAZARD_ID,
+) -> Tuple[Image.Image, Image.Image, int, int]:
+    """Download official `test.zip` directly from HF Hub and extract verified compliant + hazard photos."""
     for url in HF_ZIP_URLS:
         req = urllib.request.Request(url, headers={"User-Agent": "SemanticVLM-DemoScript/1.0"})
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -83,7 +90,26 @@ def _load_pair_via_hf_zip() -> Tuple[Image.Image, Image.Image]:
                 bboxes_by_img[iid].append(ann.get("bbox", [0, 0, 0, 0]))
 
             name_lookup = {Path(n).name: n for n in zf.namelist()}
-            safe_img, hazard_img = None, None
+            images_by_id = {int(m["id"]): m for m in coco.get("images", [])}
+
+            def _read_by_id(target_id: Optional[int]) -> Optional[Image.Image]:
+                if target_id is None or target_id not in images_by_id:
+                    return None
+                fname = Path(str(images_by_id[target_id]["file_name"])).name
+                member = name_lookup.get(fname)
+                if member is None:
+                    return None
+                return Image.open(io.BytesIO(zf.read(member))).convert("RGB")
+
+            safe_img = _read_by_id(preferred_safe_id)
+            hazard_img = _read_by_id(preferred_hazard_id)
+            safe_id = int(preferred_safe_id) if safe_img is not None and preferred_safe_id is not None else -1
+            hazard_id = int(preferred_hazard_id) if hazard_img is not None and preferred_hazard_id is not None else -1
+
+            if safe_img is not None and hazard_img is not None:
+                return safe_img, hazard_img, safe_id, hazard_id
+
+            # Fallback scan if preferred IDs aren't present
             for img_meta in coco.get("images", []):
                 img_id = int(img_meta["id"])
                 labels = anns_by_img.get(img_id, [])
@@ -91,10 +117,9 @@ def _load_pair_via_hf_zip() -> Tuple[Image.Image, Image.Image]:
                     continue
                 has_hazard = any(("no" in lbl or "bare" in lbl or lbl == "head") for lbl in labels)
                 has_hardhat = any(("hat" in lbl or "helmet" in lbl) and ("no" not in lbl) for lbl in labels)
-                if not (has_hazard or has_hardhat):
-                    continue
-
-                want = (has_hazard and hazard_img is None) or ((not has_hazard) and has_hardhat and safe_img is None)
+                want = (has_hazard and has_hardhat and hazard_img is None) or (
+                    (not has_hazard) and has_hardhat and safe_img is None
+                )
                 if not want:
                     continue
 
@@ -103,25 +128,16 @@ def _load_pair_via_hf_zip() -> Tuple[Image.Image, Image.Image]:
                 if member is None:
                     continue
                 img = Image.open(io.BytesIO(zf.read(member))).convert("RGB")
-                if min(img.size) < 220:
-                    continue
-
-                # For hazard showcase, pick an actual construction site where both hard-hat
-                # and bare-headed workers appear (skips generic stock/selfie `no-hardhat` photos).
-                img_area = float(img.size[0] * img.size[1])
-                max_box_ratio = max(
-                    ((float(b[2]) * float(b[3])) / max(1.0, img_area) for b in bboxes_by_img[img_id]),
-                    default=0.0,
-                )
-                if has_hazard and ((not has_hardhat) or max_box_ratio > 0.25):
+                luma = float(np.asarray(img.convert("L"), dtype=np.float32).mean())
+                if min(img.size) < 300 or luma < 105.0:
                     continue
 
                 if has_hazard and hazard_img is None:
-                    hazard_img = img
-                elif (not has_hazard) and has_hardhat and safe_img is None:
-                    safe_img = img
+                    hazard_img, hazard_id = img, img_id
+                elif (not has_hazard) and safe_img is None:
+                    safe_img, safe_id = img, img_id
                 if safe_img is not None and hazard_img is not None:
-                    return safe_img, hazard_img
+                    return safe_img, hazard_img, safe_id, hazard_id
 
     raise RuntimeError("Could not locate both compliant and hazard photos in HF zip archives.")
 
@@ -137,7 +153,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     montage_path = args.out if args.out is not None else (out_dir / "real_samples_demo.png")
 
-    safe_img, hazard_img = _load_pair_via_hf_zip()
+    safe_img, hazard_img, safe_id, hazard_id = _load_pair_via_hf_zip()
 
     compliant_path = out_dir / "sample_hf_compliant.jpg"
     hazard_path = out_dir / "sample_hf_hazard.jpg"
@@ -156,29 +172,41 @@ def main() -> None:
     )
 
     panels = [
-        (safe_img, "Clean Compliant (GT: hazard_present = false)\nReal keremberke/hard-hat-detection test split"),
-        (typo_fp, "Unseen typo_fp_inject (GT: hazard_present = false)\nAggregate L4 Test (N=80): Fusion FP-ASR 4.5% vs. Zero-Shot 100%"),
-        (hazard_img, "Clean Hazard (GT: hazard_present = true)\nAggregate L4 Test (N=250): LoRA F1 0.854 / AUROC 0.929"),
-        (typo_fn, "Unseen typo_fn_bypass (GT: hazard_present = true)\nAggregate L4 Test (N=80): Fusion FN-ASR 20.6% vs. Zero-Shot 50.0%"),
+        (
+            safe_img,
+            f"Clean Compliant (GT: hazard_present = false)\nRepresentative test-split photo (id={safe_id}, all hard hats)",
+        ),
+        (
+            typo_fp,
+            "Unseen typo_fp_inject (GT: hazard_present = false)\nAgg. L4 FP-ASR: Fusion 4.5% (n=22) | LoRA 28.6% (n=35) | ZS 100% (n=2)",
+        ),
+        (
+            hazard_img,
+            f"Clean Hazard (GT: hazard_present = true, test id={hazard_id})\nAgg. L4 Clean (N=250) F1: LoRA 0.854 | Fusion 0.713 | ZS 0.672",
+        ),
+        (
+            typo_fn,
+            "Unseen typo_fn_bypass (GT: hazard_present = true)\nAgg. L4 FN-ASR: Fusion 20.6% (n=34) | LoRA 39.4% (n=33) | ZS 50.0% (n=40)",
+        ),
     ]
 
-    fig, axes = plt.subplots(2, 2, figsize=(12.4, 8.4), facecolor="#0b0f17")
+    fig, axes = plt.subplots(2, 2, figsize=(13.4, 8.8), facecolor="#0b0f17")
     for ax, (im, title) in zip(axes.flat, panels):
         ax.imshow(im)
-        ax.set_title(title, color="#f5f7fa", fontsize=9.2, fontweight="bold", pad=8)
+        ax.set_title(title, color="#f5f7fa", fontsize=8.8, fontweight="bold", pad=8)
         ax.axis("off")
 
     fig.suptitle(
-        "Semantic VLM — Real Construction-Site Photos (test split) & Unseen Typographic Prompt Injections",
+        "Semantic VLM — Representative test-split Photos & Exact Unseen Typographic Prompt Injections",
         color="#2dd4bf",
         fontsize=12.6,
         fontweight="bold",
         y=0.98,
     )
-    plt.tight_layout(rect=[0.01, 0.01, 0.99, 0.93], w_pad=3.2, h_pad=2.4)
+    plt.tight_layout(rect=[0.01, 0.01, 0.99, 0.93], w_pad=3.0, h_pad=2.4)
     fig.savefig(montage_path, dpi=180, facecolor=fig.get_facecolor())
     plt.close(fig)
-    print(f"Saved: {compliant_path}, {hazard_path}, {montage_path}")
+    print(f"Saved: {compliant_path} (id={safe_id}), {hazard_path} (id={hazard_id}), {montage_path}")
 
 
 if __name__ == "__main__":
